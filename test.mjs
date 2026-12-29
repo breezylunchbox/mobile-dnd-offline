@@ -40,3 +40,35 @@ for(let step=0;step<4;step++){
 }
 assert.equal(s.gold,12);
 assert.ok(s.flags.rescued);
+
+const trainee=game.createCampaign({name:'Tern',class:'Wanderer'});
+assert.equal(game.skillBonus(trainee,'Perception'),5);
+assert.equal(game.skillBonus(trainee,'Arcana'),0);
+assert.equal(game.skillBonus(trainee,'Melee'),2);
+assert.equal(game.skillBonus(game.createCampaign({name:'Ash',class:'Spellsword'}),'Melee'),5);
+for(let i=0;i<4;i++)game.resolve(trainee,'Trace the bell beneath the hearth',()=>1);
+assert.equal(trainee.skills.Perception.rank,1);
+assert.equal(game.skillBonus(trainee,'Perception'),6);
+assert.equal(trainee.skills.Perception.progress,0);
+assert.equal(trainee.relationships.Greg.score,0);
+game.resolve(trainee,'Trace the bell beneath the hearth',()=>20);
+assert.equal(trainee.skills.Perception.progress,2);
+assert.equal(trainee.relationships.Greg.score,1);
+for(let i=0;i<3;i++)game.resolve(trainee,game.choices(trainee)[2][1],()=>20);
+assert.equal(trainee.relationships.Greg.score,3);
+assert.equal(trainee.relationships.Mira.score,3);
+assert.equal(trainee.relationships.Ferryman.score,1);
+const restored=JSON.parse(JSON.stringify(trainee));
+game.resolve(restored,'Rest at the inn',()=>20);
+assert.equal(restored.relationships.Greg.score,3);
+assert.equal(restored.skills.Perception.rank,1);
+const old={class:'Wanderer',stats:{hp:17,maxHp:36,level:3},flags:{},inventory:[],turn:8};
+game.ensureProgress(old);
+assert.equal(old.stats.hp,17);
+assert.equal(old.turn,8);
+assert.equal(game.skillBonus(old,'Perception'),5);
+assert.equal(old.relationships.Greg.score,0);
+const rescuedSave={class:'Spellsword',flags:{rescued:true},skills:{}};
+game.ensureProgress(rescuedSave);
+assert.equal(rescuedSave.relationships.Mira.score,3);
+console.log('PASS class bonuses, skill training, relationship milestones, legacy progression migration');

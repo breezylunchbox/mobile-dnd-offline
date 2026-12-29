@@ -1,6 +1,6 @@
 # Game Design
 
-Old Greg's Tavern Offline is a solo, rules-light procedural dungeon RPG.
+Riverbound Chronicles is an original solo, rules-light conversational fantasy RPG.
 
 ## Core loop
 

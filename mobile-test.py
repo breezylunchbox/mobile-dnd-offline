@@ -34,6 +34,11 @@ with sync_playwright() as p:
         page.locator('#action').fill('Read the ferryman’s letter')
         page.locator('[data-tab=character]').tap()
         assert page.get_by_text('Test Adventurer',exact=True).is_visible()
+        assert page.locator('.skill-row').count()==10
+        assert page.locator('.skill-row').filter(has_text='Perception').inner_text().find('+5')>=0
+        assert page.locator('.skill-row').filter(has_text='Perception').inner_text().find('3/4')>=0
+        page.locator('.contact summary').first.tap()
+        assert page.get_by_text('You followed the first clue to the missing passenger.').is_visible()
         page.locator('[data-tab=story]').tap()
         assert page.locator('#action').input_value()=='Read the ferryman’s letter'
         page.locator('#send').tap()
