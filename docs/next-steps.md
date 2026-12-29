@@ -20,3 +20,7 @@ The source files and tests are intentionally dependency-light. Existing localSto
 Class profiles now affect the ten supported skill checks. Success earns two practice, failure earns one; ranks increase at 4 + 2 × current rank practice, with total bonus capped at +8. Level advancement still follows the existing combat-win rule. The character sheet exposes grouped live bonuses and practice bars, and class selection lists strengths/weaknesses. Greg, Mira and the Ferryman have persistent dispositions updated at story milestones. Existing saves gain progression fields and infer relationships from recorded milestones without resetting their campaign. The cache revision is v7.
 Regression assertions cover class differences, failure/success practice, rank promotion, milestone relationships, serialization, and legacy migration. The original and new engine regression assertions ran against the source in a JavaScript isolate. The mobile test adds skill-sheet and expandable relationship assertions; it has not been run against this revision in a real browser in this environment. Previous mobile emulation is not evidence for v7.
 Remaining priorities: real equipment/spells and inventory semantics; additional branching original story; actual offline service-worker reload and physical Android confirmation. Offline custom actions remain keyword-routed and Ollama remains optional narration only.
+
+## Current roadmap
+
+See [Campaign library, character creation, and worlds](campaign-roadmap.md) for upcoming work. The checkpoints above document earlier builds.
