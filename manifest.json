@@ -1,1 +1,1 @@
-{"name":"Riverbound Chronicles","short_name":"Riverbound","start_url":".","display":"standalone","background_color":"#101517","theme_color":"#101517","description":"An offline solo conversational fantasy RPG","icons":[]}
+{"name":"Riverbound Chronicles","short_name":"Riverbound","start_url":"./","scope":"./","display":"standalone","background_color":"#101517","theme_color":"#101517","description":"An offline solo procedural fantasy RPG","icons":[]}
