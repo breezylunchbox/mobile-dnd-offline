@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const {engine,gm}=vm.runInNewContext(['engine.js','gm-core.js'].map(p=>readFileSync(new URL(p,import.meta.url),'utf8')).join('\n')+'\n({engine:OGT,gm:RiverboundGM})');
+const s=engine.createCampaign({name:'Neri',class:'Wanderer',seed:7});
+const run=async (action,rolls=[])=>{const before=JSON.stringify(s);const offer=gm.prepare(engine,s,action);assert.equal(JSON.stringify(s),before);const p=await gm.plan(offer);assert.equal(p.status,'selected');const direct=JSON.parse(before);let a=0,b=0;const expected=engine.resolve(direct,action,()=>rolls[a++]??1);const actual=gm.resolve(engine,s,offer,p.plan,()=>rolls[b++]??1);assert.equal(JSON.stringify(actual),JSON.stringify(expected));assert.equal(JSON.stringify(s),JSON.stringify(direct));assert.equal(a,b);};
+await run(engine.choices(s)[1][1],[20]);
+await run(engine.choices(s)[2][1]);
+await run(engine.choices(s)[2][1]);
+await run(engine.choices(s)[0][1]);
+await run(engine.choices(s)[0][1],[20,4,1]);
+assert.ok(s.enemy);
+await run(engine.choices(s)[1][1],[20,1]);
+assert.ok(s.enemy.disarmed);
+await run(engine.choices(s)[2][1],[20]);
+assert.equal(s.enemy,null);
+assert.ok(s.world.quest.peaceful);
+console.log('GM plans match real engine results and staged rolls across investigation, travel, combat, disarm and negotiation.');
+
+let campaign=engine.createCampaign({name:'Neri',class:'Wanderer',seed:7});
+function play(action, dice=20) {
+  const before=engine.checkpoint(campaign);
+  engine.resolve(campaign,action,()=>dice);
+  gm.remember(before,campaign);
+}
+play(engine.choices(campaign)[1][1]);
+const clue=campaign.world.quest.clue;
+for(let i=0;i<35;i++)play('Rest at the inn');
+assert.equal(campaign.turn,36);
+assert.equal(campaign.world.history.length,30);
+assert.ok(!campaign.world.history.some(entry=>entry.turn===1));
+campaign=JSON.parse(JSON.stringify(campaign));
+assert.ok(gm.recall(campaign).some(entry=>entry.turn===1&&entry.summary.includes(clue)));
+play(engine.choices(campaign)[2][1]);
+play(engine.choices(campaign)[2][1]);
+play(engine.choices(campaign)[0][1]);
+play(engine.choices(campaign)[1][1]);
+play(engine.choices(campaign)[0][1]);
+play(engine.choices(campaign)[0][1]);
+play(engine.choices(campaign)[1][1]);
+play(engine.choices(campaign)[0][1]);
+play(engine.choices(campaign)[0][1]);
+assert.equal(campaign.world.chapter,1);
+assert.ok(gm.recall(campaign).some(entry=>entry.chapter===0&&entry.summary.includes('Returned')));
+assert.ok(gm.recall(campaign).some(entry=>entry.chapter===1&&entry.summary.includes('Arrived')));
+console.log('45-turn campaign retained milestones after recent history expired, save reload, and chapter transition.');

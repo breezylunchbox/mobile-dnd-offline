@@ -24,6 +24,26 @@ function prose(t){
 function snapshot(){return {hp:s.stats.hp,level:s.stats.level,gold:s.gold||0,inventory:[...s.inventory],skills:structuredClone(s.skills||{}),relationships:structuredClone(s.relationships||{})}}
 function changes(before,after){const result=[];for(const [key,label] of [['hp','HP'],['gold','crowns'],['level','level']]){let d=after[key]-before[key];if(d)result.push((d>0?'+':'')+d+' '+label)}const counts=a=>a.reduce((m,v)=>(m.set(v,(m.get(v)||0)+1),m),new Map());const b=counts(before.inventory),a=counts(after.inventory);for(const item of new Set([...b.keys(),...a.keys()])){const d=(a.get(item)||0)-(b.get(item)||0);if(d)result.push((d>0?'+':'')+d+' '+item)}for(const [key,v] of Object.entries(after.skills)){const old=before.skills[key]||{rank:0,progress:0};if(v.rank>old.rank)result.push(key+' improved to +'+OGT.skillBonus(s,key));else if(v.progress>old.progress)result.push(key+' +'+(v.progress-old.progress)+' practice')}for(const [key,v] of Object.entries(after.relationships)){const old=before.relationships[key];if(!old||old.score!==v.score)result.push(OGT.contact(s,key).name+': '+OGT.disposition(v.score))}return result}
 function go(tab){if(!s.created)return;s.tab=tab;save();render();if(tab==='story')$('#latest')?.scrollIntoView({block:'end'});else window.scrollTo(0,0)}
+async function interpretAndSend(playerText){
+ const action=playerText.trim();
+ if(!action||busy||pending||!s.created)return;
+ if(provider()!=='ollama')return send(action);
+ const offer=RiverboundGM.prepare(OGT,s,action);
+ if(offer.request.candidates.some(candidate=>candidate.action===action))return send(action);
+ const campaign=s;
+ busy=true;
+ render();
+ const result=await RiverboundGM.plan(offer,RiverboundGM.jsonProvider(
+  request=>OGTModel.ollama.complete(request)
+ ));
+ busy=false;
+ if(s!==campaign)return;
+ if(JSON.stringify(OGT.checkpoint(s))!==offer.stateToken){render();return}
+ const candidate=offer.request.candidates.find(choice=>choice.id===result.plan?.choiceId);
+ if(!candidate)return send(action,{skipModel:result.status==='unavailable'});
+ if(!confirm('Resolve this action?\n\n'+candidate.action)){render();return}
+ return send(candidate.action);
+}
 async function send(action=draft,options={}){
  action=String(action??'').trim();if(!action||busy||!s.created)return;
  if(pending&&!options.confirmed)return;
@@ -35,12 +55,13 @@ async function send(action=draft,options={}){
  const campaign=s,before=snapshot(),checkpoint=OGT.checkpoint(s),at=sceneLocation(),dice=[];
  const die=(sides=20)=>{const d=Math.max(1,Math.min(sides,options.dice?.[dice.length]??(1+Math.floor(Math.random()*sides))));dice.push(d);return d};
  const result=OGT.resolve(s,action,die);
- const reply={kind:'gm',text:result.narration,roll:result.roll||'',combat:result.combat||[],location:sceneLocation(),changes:changes(before,snapshot()),note:result.note||''};
+ RiverboundGM.remember(checkpoint,s);
+ const reply={kind:'gm',text:result.narration,roll:result.roll||'',combat:result.combat||[],location:sceneLocation(),changes:changes(before,snapshot()),note:options.skipModel?'Local model unavailable. '+(result.note||'Offline rules used.'):result.note||''};
  s.messages.push({kind:'player',text:action,location:at,outcome:outcome(reply.roll),before:checkpoint,dice,rulesVersion:2},reply);
  const checkpoints=s.messages.filter(m=>m.before);if(checkpoints.length>100)delete checkpoints[0].before;
- draft='';busy=provider()==='ollama';save();render();$('#latest')?.scrollIntoView({block:'end'});
+ draft='';busy=!options.skipModel&&provider()==='ollama';save();render();$('#latest')?.scrollIntoView({block:'end'});
  if(!busy)return;
- try{const recent=s.messages.slice(-8).map(({before,dice,...m})=>m);const text=await OGTModel.ollama.narrate(result,{...OGT.checkpoint(s),messages:recent});if(typeof text==='string'&&text.trim())reply.text=text;else throw Error('Empty response')}catch{reply.note='Local model unavailable; rules narration used.'}
+ try{const recent=s.messages.slice(-8).map(({before,dice,...m})=>m);const text=await OGTModel.ollama.narrate(result,{scene:sceneLocation(),player:s.name,archetype:s.class,memory:RiverboundGM.recall(s),messages:recent});if(typeof text==='string'&&text.trim())reply.text=text;else throw Error('Empty response')}catch{reply.note='Local model unavailable; rules narration used.'}
  finally{busy=false;if(s===campaign){save();render();if(s.tab==='story')$('#latest')?.scrollIntoView({block:'end'})}}
 }
 function toggleAuto(){s.autoRoll=!autoRoll();save();render()}
@@ -116,7 +137,7 @@ document.addEventListener('click',event=>{if(!event.target.closest('.round-menu'
  if(b.dataset.editAction!==undefined||b.dataset.editNarration!==undefined){editing={type:b.dataset.editAction!==undefined?'action':'narration',index:Number(b.dataset.editAction??b.dataset.editNarration)};render();$('#edit-text')?.focus();return}
  if(b.dataset.tab)go(b.dataset.tab);else if(b.id==='profile')go('character');else if(b.id==='menu')go('menu');else if(b.dataset.action)send(b.dataset.action);else if(b.dataset.use){s.tab='story';send(b.dataset.use)}else if(b.id==='mode'){try{localStorage.setItem('ogtProvider',provider()==='ollama'?'mock':'ollama');render()}catch{warning='Cannot save narrator setting';render()}}else if(b.id==='reset'&&confirm('Reset campaign? This deletes your current adventure.')){s=structuredClone(blank);draft='';pending=null;editing=null;save();render();window.scrollTo(0,0)}});
 document.addEventListener('input',event=>{if(event.target.id==='action')draft=event.target.value});
-document.addEventListener('submit',event=>{if(event.target.id==='edit-form'){event.preventDefault();if(!editing)return;const value=$('#edit-text').value.trim();if(!value)return;const {type,index}=editing;if(type==='action')rewind(index,value);else{s.messages[index].text=value;editing=null;save();render()}return}if(event.target.id==='setup-form'){event.preventDefault();if(warning.startsWith('Save could not')&&!confirm('Replace the unreadable save?'))return;const data=new FormData(event.target);s={...OGT.createCampaign({name:String($('#name').value),class:String(data.get('role'))}),created:true,tab:'story',messages:[]};save();render();window.scrollTo(0,0)}else if(event.target.id==='action-form'){event.preventDefault();send($('#action').value)}});
+document.addEventListener('submit',event=>{if(event.target.id==='edit-form'){event.preventDefault();if(!editing)return;const value=$('#edit-text').value.trim();if(!value)return;const {type,index}=editing;if(type==='action')rewind(index,value);else{s.messages[index].text=value;editing=null;save();render()}return}if(event.target.id==='setup-form'){event.preventDefault();if(warning.startsWith('Save could not')&&!confirm('Replace the unreadable save?'))return;const data=new FormData(event.target);s={...OGT.createCampaign({name:String($('#name').value),class:String(data.get('role'))}),created:true,tab:'story',messages:[]};save();render();window.scrollTo(0,0)}else if(event.target.id==='action-form'){event.preventDefault();interpretAndSend($('#action').value)}});
 render();if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(reg=>reg.update()).catch(()=>{});
 
 
