@@ -1,1 +1,17 @@
-const CACHE="ogt-offline-v1";const ASSETS=["./","./index.html","./styles.css","./app.js","./manifest.json"];self.addEventListener("install",e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS))));self.addEventListener("fetch",e=>e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request).then(res=>{const copy=res.clone();caches.open(CACHE).then(c=>c.put(e.request,copy));return res}).catch(()=>caches.match("./index.html")))));
+const version='ogt-offline-v3';
+const files=['./','index.html','styles.css','engine.js','model-adapter.js','app.js','manifest.json'];
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+ const cache=await caches.open(version);
+ await cache.addAll(files.map(path=>new Request(path,{cache:'reload'})));
+ await self.skipWaiting();
+})()));
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+ await caches.delete('ogt-offline-v1');
+ await self.clients.claim();
+})()));
+self.addEventListener('fetch',event=>{
+ const req=event.request;
+ if(req.method!=='GET'||!req.url.startsWith(self.registration.scope))return;
+ event.respondWith(caches.open(version).then(async cache=>
+ (await cache.match(req,{ignoreSearch:true}))||fetch(req)));
+});
