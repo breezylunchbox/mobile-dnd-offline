@@ -51,40 +51,66 @@ const OGT={
  choices(s){
   const w=this.ensureProgress(s).world,q=w.quest,n=w.npcs;
   if(!s.stats.hp)return [['No roll','Recover']];
-  if(s.enemy)return [['Melee','Strike '+s.enemy.name+' with your blade'],['Ranged','Shoot '+s.enemy.name+' from a distance'],['Arcana','Cast a spell at '+s.enemy.name]];
+  if(s.enemy){
+   const e=s.enemy,weapon=this.damageProfile(s,'Melee'), ranged=this.damageProfile(s,'Ranged');
+   const rangedChoice=ranged.weapon!=='Thrown stone'?['Ranged','Shoot '+e.name+' with '+ranged.weapon+' to drive them away from the recess']:['Arcana','Cast a spell at '+e.name+' to open a path to '+q.relic];
+   return [['Melee','Strike '+e.name+' with '+weapon.weapon+' to force a path toward '+q.relic],e.disarmed?rangedChoice:['Athletics','Disarm '+e.name+' to deprive them of their weapon and weaken their defenses'],['Persuasion','Persuade '+e.name+' to stand aside in exchange for safe passage']];
+  }
   if(w.location==='town'){
-   if(q.complete)return [['No roll','Travel to the next settlement'],['No roll','Rest at the inn'],['No roll','Talk to '+n.patron.name]];
-   if(q.recovered)return [['No roll','Return the relic to '+n.patron.name],['No roll','Ask '+n.patron.name+' about the reward'],['No roll','Rest at the inn']];
-   return [['No roll','Ask '+n.patron.name+' about the relic'],['Investigation','Search the market for clues'],['No roll','Travel to '+w.sites.wild.name]];
+   if(q.complete)return [['No roll','Travel to the next settlement'],['No roll','Rest at the inn'],['No roll','Talk to '+n.patron.name+' about the journey']];
+   if(q.recovered)return [['No roll','Return the relic to '+n.patron.name+' and collect the promised reward'],['No roll','Ask '+n.patron.name+' about the reward'],['No roll','Rest at the inn']];
+   return [['No roll','Ask '+n.patron.name+' why '+q.relic+' matters to them'],['Investigation','Search the market for '+q.clue+' and trace the missing relic'],['No roll','Travel to '+w.sites.wild.name+' to follow the road toward the ruins']];
   }
   if(w.location==='wild'){
-   if(q.crossed)return [['No roll','Travel to '+w.sites.ruin.name],['No roll','Return to '+w.sites.town.name],['No roll','Talk to '+n.guide.name]];
-   return [['Athletics','Cross the obstacle'],['Investigation','Find a safer route'],['No roll','Ask '+n.guide.name+' for help'],['No roll','Return to '+w.sites.town.name]];
+   if(q.crossed)return [['No roll','Travel to '+w.sites.ruin.name+' and locate the missing relic'],['No roll','Return to '+w.sites.town.name+' with news of the crossing'],['No roll','Talk to '+n.guide.name+' about the guard']];
+   return [['Athletics','Cross '+w.sites.wild.hazard+' to reach the road leading onward'],['Investigation','Find a safer route around '+w.sites.wild.hazard],['No roll','Ask '+n.guide.name+' to show you a safe passage'],['No roll','Return to '+w.sites.town.name]];
   }
-  return q.recovered?[['No roll','Return to '+w.sites.wild.name],['No roll','Search the chamber'],['No roll','Rest in the chamber']]:q.cleared?[['No roll','Take the relic'],['No roll','Search the chamber'],['No roll','Return to '+w.sites.wild.name]]:[['No roll','Attack the '+q.enemy],['Stealth','Sneak past the guard'],['Persuasion','Negotiate with the guard'],['No roll','Return to '+w.sites.wild.name]];
+  return q.recovered?[['No roll','Return to '+w.sites.wild.name+' with the recovered relic'],['No roll','Search the chamber for signs of the guard’s purpose'],['No roll','Rest in the chamber']]:q.cleared?[['No roll','Take the relic from its recess and prepare to bring it home'],['No roll','Search the chamber for traces of the previous owner'],['No roll','Return to '+w.sites.wild.name]]:[['Melee','Attack the '+q.enemy+' to clear the way to the relic'],['Stealth','Sneak past the guard and reach the recess unseen'],['Persuasion','Negotiate with the guard for permission to reclaim the relic'],['No roll','Return to '+w.sites.wild.name]];
  },
- resolve(s,action,die=()=>Math.floor(Math.random()*20)+1){
+ resolve(s,action,die=(sides=20)=>Math.floor(Math.random()*sides)+1){
   this.ensureProgress(s);const w=s.world,q=w.quest,n=w.npcs,p=s.stats,a=String(action).trim().toLowerCase();s.turn=(s.turn||0)+1;
+  const rollDie=(sides,meta)=>Math.max(1,Math.min(sides,Math.floor(Number(die(sides,meta)))||1));
   const r=seeded(hash(w.seed+':'+w.chapter+':'+s.turn+':'+a+':'+(s.narrationRevision||0)));const vary=arr=>pick(arr,r);
   const say=(narration,roll='',extras={})=>{w.history.push({turn:s.turn,location:w.location,action:String(action).slice(0,200),result:narration.slice(0,240)});w.history=w.history.slice(-30);return {narration,roll,...extras}};
   const contact=(id,delta,note)=>{const old=s.relationships[id]||{score:0};s.relationships[id]={score:Math.max(-2,Math.min(3,old.score+delta)),note}};
   const gainXP=amount=>{p.xp+=amount;while(p.xp>=p.level*15){p.xp-=p.level*15;p.level++;p.maxHp+=4;p.hp=Math.min(p.maxHp,p.hp+4)}};
-  const check=(skill,dc,yes,no)=>{let d=die(),b=this.skillBonus(s,skill),ok=d+b>=dc;this.practice(s,skill,ok);gainXP(ok?3:1);return say(ok?yes():no(),skill+' • d20 '+d+' '+(b<0?'− '+Math.abs(b):'+ '+b)+' vs '+dc+' • '+(ok?'Success':'Failure'))};
+  const check=(skill,dc,yes,no)=>{let b=this.skillBonus(s,skill),d=rollDie(20,{kind:'check',skill,dc,modifier:b}),ok=d+b>=dc;this.practice(s,skill,ok);gainXP(ok?3:1);return say(ok?yes():no(),skill+' • d20 '+d+' '+(b<0?'− '+Math.abs(b):'+ '+b)+' vs '+dc+' • '+(ok?'Success':'Failure'))};
   const move=dest=>{if(!w.sites[w.location].neighbors.includes(dest))return say('There is no direct road there. You can reach '+w.sites[w.sites[w.location].neighbors[0]].name+' from here.');if(dest==='ruin'&&!q.crossed)return say('The obstacle still blocks the route. '+n.guide.name+' may know another way.');w.location=dest;w.visits[dest]=(w.visits[dest]||0)+1;return say((w.visits[dest]>1?'You retrace your steps.':'You leave the familiar ground behind.')+'\n\n'+describe(w))};
   const defeat=()=>{q.cleared=true;s.enemy=null;s.gold+=6;s.flags.wins=(s.flags.wins||0)+1;gainXP(8)};
   if(!p.hp){p.hp=p.maxHp;s.enemy=null;w.location='town';return say('You awaken beneath a patched blanket in '+w.sites.town.name+'. Someone has bound your wounds. The road will wait.','Recovered • HP restored')}
   if(/\b(heal|drink|draught|potion|rations)\b/.test(a)){const item=/rations/.test(a)?'Travel Rations':'Pale Moonlit Draught';const i=s.inventory.indexOf(item);if(i<0)return say('You have no '+item.toLowerCase()+' left.');const gain=Math.min(10,p.maxHp-p.hp);if(!gain)return say('You are unhurt and keep the supplies.');p.hp+=gain;s.inventory.splice(i,1);return say('You take a moment to steady your breathing. The ache fades as you regain your strength.','+'+gain+' HP')}
   const attack=/\b(attack|strike|shoot|cast|fight|slash|stab|hit)\b/.test(a);
+  if(!s.enemy&&w.location==='ruin'&&!q.cleared&&attack){const hp=12+w.chapter*2;s.enemy={name:q.enemy,hp,max:hp,ac:11+Math.min(4,w.chapter)}}
   if(s.enemy){
    let e=s.enemy;if(/\b(flee|escape|retreat|run away)\b/.test(a)){s.enemy=null;w.location='wild';return say('You withdraw along the old road, leaving the guard behind. '+describe(w))}
-   if(!attack&&!/\b(guard|defend|block|dodge)\b/.test(a))return say(e.name+' keeps you within reach. You have a moment to defend yourself, withdraw, or attempt a strike.');
-   const guard=!attack,skill=/shoot/.test(a)?'Ranged':/cast/.test(a)?'Arcana':'Melee',d=guard?0:die(),b=this.skillBonus(s,skill),hit=attack&&d+b>=e.ac;let damage=hit?Math.min(e.hp,Math.max(1,4+p.level+(d===20?5:0))):0;e.hp-=damage;
-   if(attack)this.practice(s,skill,hit);
-   let log=guard?'Guard • defense raised':skill+' • d20 '+d+' '+(b<0?'− '+Math.abs(b):'+ '+b)+' vs '+e.ac+' • '+(hit?'Hit '+damage:'Miss');
-   const combat=guard?[]:[{attacker:s.name,target:e.name,method:skill,roll:d,total:d+b,threshold:e.ac,hit,damage}];
-   if(!e.hp){defeat();return say(e.name+' gives ground at last. You find six crowns by the fallen guard, and the recess is unobstructed.',''+log+' • Victory',{combat})}
-   const counter=die(),defense=guard?18:12;let loss=counter>=defense?5:0;combat.push({attacker:e.name,target:s.name,method:'Counterstrike',roll:counter,total:counter,threshold:defense,hit:loss>0,damage:loss});p.hp=Math.max(0,p.hp-loss);if(!p.hp)s.enemy=null;
-   return say((guard?'You brace yourself and watch for an opening.':hit?vary(['Your blow rings against the guard’s armor.','The strike forces the guard back a pace.']):vary(['Your attack passes harmlessly wide.','The guard twists clear at the last moment.']))+' '+(loss?'The counterstroke leaves you gasping.':'You keep clear of the answering strike.')+'\n\n'+(p.hp?e.name+' remains between you and the relic.':'Your knees buckle as the chamber fades.'),log+' • −'+loss+' HP',{combat})
+   const social=/\b(persuade|negotiate|convince|bargain|surrender|parley)\b/.test(a),disarm=/\b(disarm|grapple|wrestle)\b/.test(a),guard=!attack&&!social&&!disarm&&/\b(guard|defend|block|dodge)\b/.test(a);
+   if(!attack&&!social&&!disarm&&!guard)return say(e.name+' keeps you within reach. You can try to disarm them, negotiate, defend, withdraw, or strike.');
+   const skill=social?'Persuasion':disarm?'Athletics':/shoot/.test(a)?'Ranged':/cast/.test(a)?'Arcana':'Melee';
+   const b=this.skillBonus(s,skill),dc=social?(e.hp<=e.max/2?10:14):disarm?13:e.ac;
+   const d=guard?0:rollDie(20,{kind:'check',skill,dc,modifier:b}),hit=!guard&&d+b>=dc;
+   let damage=0,damageRoll=null,profile=null;
+   if(!guard)this.practice(s,skill,hit);
+   const combat=[];
+   let log=guard?'Guard • defense raised':skill+' • d20 '+d+' '+(b<0?'− '+Math.abs(b):'+ '+b)+' vs '+dc+' • '+(hit?'Success':'Failure'),beat='';
+   if(social){
+    combat.push({attacker:s.name,target:e.name,method:'Persuasion',roll:d,total:d+b,threshold:dc,hit,damage:0,effect:hit?'Negotiated safe passage':'Offer refused'});
+    if(hit){q.cleared=true;q.peaceful=true;s.enemy=null;gainXP(8);return say(e.name+' studies your face, then lowers their weapon. “Take the relic. I will not stand in your way.” The recess is open, and you have settled the conflict without another blow.',log,{combat})}
+    beat=e.name+' refuses your offer and tightens their grip.';
+   }else if(disarm){
+    if(hit&&!e.disarmed){e.disarmed=true;e.ac=Math.max(6,e.ac-2)}
+    combat.push({attacker:s.name,target:e.name,method:'Athletics',roll:d,total:d+b,threshold:dc,hit,damage:0,effect:hit?'Weapon knocked away; defense reduced':'Disarm failed'});
+    beat=hit?'You twist the weapon from '+e.name+'’s grasp. It clatters across the stone, and their stance falters.':e.name+' braces against your attempt and wrenches free.';
+   }else if(!guard){
+    profile=this.damageProfile(s,skill);
+    if(hit){damageRoll=rollDie(profile.sides,{kind:'damage',skill,weapon:profile.weapon,modifier:0,attackRoll:d,attackTotal:d+b,dc});damage=Math.min(e.hp,damageRoll);e.hp-=damage}
+    log=skill+' • d20 '+d+' '+(b<0?'− '+Math.abs(b):'+ '+b)+' vs '+dc+' • '+(hit?'Hit '+damage+' • d'+profile.sides+' '+damageRoll:'Miss');
+    combat.push({attacker:s.name,target:e.name,method:profile.weapon,roll:d,total:d+b,threshold:dc,hit,damage,damageRoll,damageSides:profile.sides});
+    if(!e.hp){defeat();return say(e.name+' gives ground at last. You find six crowns by the fallen guard, and the recess is unobstructed.',log+' • Victory',{combat})}
+    beat=hit?vary(['Your '+profile.weapon.toLowerCase()+' forces the guard back a pace.','The blow drives '+e.name+' away from the recess.']):vary(['Your attack passes harmlessly wide.','The guard twists clear at the last moment.']);
+   }else beat='You brace yourself and watch for an opening.';
+   const defense=guard?18:12,counter=rollDie(20,{kind:'enemy'}),enemyHit=counter>=defense,enemySides=e.disarmed?2:4,enemyDamage=enemyHit?rollDie(enemySides,{kind:'enemy-damage'}):0,loss=Math.min(p.hp,enemyHit?enemyDamage+1:0);
+   combat.push({attacker:e.name,target:s.name,method:e.disarmed?'Unarmed counterstrike':'Counterstrike',roll:counter,total:counter,threshold:defense,hit:enemyHit,damage:loss,damageRoll:enemyHit?enemyDamage:null,damageSides:enemySides,damageModifier:1});p.hp-=loss;if(!p.hp)s.enemy=null;
+   return say(beat+' '+(loss?'The counterstroke leaves you gasping.':'You keep clear of the answering strike.')+'\n\n'+(p.hp?e.name+(e.disarmed?' is now unarmed and vulnerable.':' remains between you and the relic.'):'Your knees buckle as the chamber fades.'),log+' • −'+loss+' HP',{combat})
   }
   if(/\b(rest|sleep|camp)\b/.test(a)){if(w.location==='ruin'&&!q.cleared)return say('The guard is too close to rest safely.');p.hp=p.maxHp;return say('You settle somewhere sheltered. By the time you rise, the tension has gone from your limbs.','HP restored')}
   if(q.complete&&/next|new settlement|continue|journey/.test(a)&&w.location==='town'){
@@ -111,7 +137,6 @@ const OGT={
   }
   if(w.location==='ruin'){
    if(q.cleared&&!q.recovered&&/\b(take|grab|collect|recover|pick|relic|search)\b/.test(a)){q.recovered=true;s.inventory.push(q.relic);gainXP(5);return say('You lift '+q.relic+' from its recess. Beneath it the dust bears a perfectly clean outline.\n\nThe way home runs through '+w.sites.wild.name+'.','Item acquired')}
-   if(!q.cleared&&attack){s.enemy={name:q.enemy,hp:12+w.chapter*2,max:12+w.chapter*2,ac:11+Math.min(4,w.chapter)};return say('The '+q.enemy.toLowerCase()+' raises its guard as you approach. It steps between you and the recess. Your next strike will decide the opening exchange.','Combat started')}
    if(!q.cleared&&(talk||/\b(sneak|hide|distract|stealth|slip)\b/.test(a)))return check(talk?'Persuasion':'Stealth',13,()=>{q.cleared=true;return talk?'The guard lowers its weapon. “Take what you came for. Leave the stone untouched.”':'You wait for the guard to turn, then pass behind a fallen pillar. The recess is within reach.'},()=> 'The guard catches your movement and blocks the recess. It has not yet attacked.');
    if(search)return say(q.cleared?'You examine the empty chamber and find nothing else of note.':'The recess holds '+q.relic+'. The guard watches you closely. You can try to distract it, speak to it, or fight.');
   }
@@ -120,17 +145,27 @@ const OGT={
 };
 
 
+OGT.damageProfile=function(s,skill){
+ const items=s.inventory||[];
+ if(skill==='Arcana')return {weapon:'Runic spark',sides:8};
+ if(skill==='Ranged'){const bow=items.find(x=>/bow/i.test(x));return bow?{weapon:bow,sides:6}:{weapon:'Thrown stone',sides:4}}
+ const sword=items.find(x=>/sideblade|sword|blade/i.test(x));return sword?{weapon:sword,sides:6}:{weapon:'Unarmed strike',sides:4};
+};
 OGT.checkpoint=function(state){
  const {messages,tab,created,autoRoll,...game}=state;
  const copy=JSON.parse(JSON.stringify(game));return copy;
 };
-OGT.preview=function(state,action){
- const copy=JSON.parse(JSON.stringify(this.checkpoint(state)));let count=0;
- const result=this.resolve(copy,action,()=>{count++;return 10});
- const skill=(result.roll||'').split(' • ')[0];
- return {rolls:count,skill:Object.values(this.skillGroups).flat().includes(skill)?skill:null};
+OGT.preview=function(state,action,dice=[]){
+ const copy=JSON.parse(JSON.stringify(this.checkpoint(state)));let count=0,request=null;const STOP={};
+ try{this.resolve(copy,action,(sides,meta)=>{
+  if(meta?.kind==='enemy'||meta?.kind==='enemy-damage')return 1;
+  if(count<dice.length)return dice[count++];
+  request={...meta,sides};count++;throw STOP;
+ })}catch(error){if(error!==STOP)throw error}
+ return {rolls:count,skill:request?.skill||null,request};
 };
 OGT.restore=function(state,index){
  const entry=state.messages[index];if(entry?.kind!=='player'||!entry.before)throw Error('Turn checkpoint unavailable');
  return {...JSON.parse(JSON.stringify(entry.before)),created:true,tab:'story',autoRoll:state.autoRoll,messages:state.messages.slice(0,index)};
 };
+

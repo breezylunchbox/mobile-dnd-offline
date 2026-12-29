@@ -29,14 +29,14 @@ async function send(action=draft,options={}){
  if(pending&&!options.confirmed)return;
  if(!autoRoll()&&!options.confirmed){
   const preview=OGT.preview(s,action);
-  if(preview.skill&&preview.rolls){pending={action,skill:preview.skill};draft='';render();$('#roll-panel')?.scrollIntoView({block:'center'});return}
+  if(preview.request){pending={action,request:preview.request,dice:[]};draft='';render();$('#roll-panel')?.scrollIntoView({block:'center'});return}
  }
  pending=null;editing=null;
  const campaign=s,before=snapshot(),checkpoint=OGT.checkpoint(s),at=sceneLocation(),dice=[];
- const die=()=>{const d=options.dice?.[dice.length]??(1+Math.floor(Math.random()*20));dice.push(d);return d};
+ const die=(sides=20)=>{const d=Math.max(1,Math.min(sides,options.dice?.[dice.length]??(1+Math.floor(Math.random()*sides))));dice.push(d);return d};
  const result=OGT.resolve(s,action,die);
  const reply={kind:'gm',text:result.narration,roll:result.roll||'',combat:result.combat||[],location:sceneLocation(),changes:changes(before,snapshot()),note:result.note||''};
- s.messages.push({kind:'player',text:action,location:at,outcome:outcome(reply.roll),before:checkpoint,dice},reply);
+ s.messages.push({kind:'player',text:action,location:at,outcome:outcome(reply.roll),before:checkpoint,dice,rulesVersion:2},reply);
  const checkpoints=s.messages.filter(m=>m.before);if(checkpoints.length>100)delete checkpoints[0].before;
  draft='';busy=provider()==='ollama';save();render();$('#latest')?.scrollIntoView({block:'end'});
  if(!busy)return;
@@ -46,17 +46,17 @@ async function send(action=draft,options={}){
 function toggleAuto(){s.autoRoll=!autoRoll();save();render()}
 function rewind(index,action,regenerate=false){
  if(busy||pending)return;
- const entry=s.messages[index];if(!entry?.before)return;
+ const entry=s.messages[index];if(!entry?.before||regenerate&&entry.rulesVersion!==2)return;
  if(s.messages.length>index+2&&!confirm('Return to this turn? All later actions and their consequences will be removed.'))return;
  const dice=regenerate?entry.dice:undefined,revision=(s.narrationRevision||0)+1;
  const restored=OGT.restore(s,index);
- if(!regenerate&&!autoRoll()){const preview=OGT.preview(restored,action);if(preview.skill&&preview.rolls){pending={action,skill:preview.skill,rewindIndex:index};editing=null;draft='';render();$('#roll-panel')?.scrollIntoView({block:'center'});return}}
+ if(!regenerate&&!autoRoll()){const preview=OGT.preview(restored,action);if(preview.request){pending={action,request:preview.request,dice:[],rewindIndex:index};editing=null;draft='';render();$('#roll-panel')?.scrollIntoView({block:'center'});return}}
  s=restored;if(regenerate)s.narrationRevision=revision;
  draft='';editing=null;send(action,{confirmed:true,dice});
 }
 function roundMenu(m,i){
- const player=s.messages[i-1],canRedo=player?.kind==='player'&&!!player.before;
- return `<details class="round-menu"><summary aria-label="Turn options" title="Turn options">···</summary><div class="round-popover"><button type="button" data-edit-narration="${i}" ${busy||pending?'disabled':''}>Edit narration</button><button type="button" data-regen="${i-1}" ${!canRedo||busy||pending?'disabled':''}>Regenerate response</button><button type="button" data-edit-action="${i-1}" ${!canRedo||busy||pending?'disabled':''}>Edit action & replay</button><button type="button" data-auto="1">Auto-roll <span class="toggle ${autoRoll()?'on':''}">${autoRoll()?'On':'Off'}</span></button>${!canRedo?'<small>Replay is unavailable for this entry.</small>':''}</div></details>`;
+ const player=s.messages[i-1],canRedo=player?.kind==='player'&&!!player.before,canRegen=canRedo&&player.rulesVersion===2;
+ return `<details class="round-menu"><summary aria-label="Turn options" title="Turn options">···</summary><div class="round-popover"><button type="button" data-edit-narration="${i}" ${busy||pending?'disabled':''}>Edit narration</button><button type="button" data-regen="${i-1}" ${!canRegen||busy||pending?'disabled':''}>Regenerate response</button><button type="button" data-edit-action="${i-1}" ${!canRedo||busy||pending?'disabled':''}>Edit action & replay</button><button type="button" data-auto="1">Auto-roll <span class="toggle ${autoRoll()?'on':''}">${autoRoll()?'On':'Off'}</span></button>${!canRedo?'<small>Replay is unavailable for this entry.</small>':!canRegen?'<small>This turn uses earlier dice rules. Edit and replay is available.</small>':''}</div></details>`;
 }
 function editor(){
  if(!editing)return '';
@@ -65,17 +65,29 @@ function editor(){
 }
 function combatLog(m){
  if(!Array.isArray(m.combat)||!m.combat.length)return '';
- return `<div class="combat-log" aria-label="Combat summary">${m.combat.map(c=>`<div class="combat-event ${c.hit?'hit':'miss'}"><span class="combat-mark">${c.hit?'✦':'○'}</span><div><strong>${esc(c.attacker)}</strong> ${esc(c.method.toLowerCase())} against <strong>${esc(c.target)}</strong> <b>${c.hit?'hit for '+c.damage+' damage':'missed'}</b><small>d20 ${c.roll} · total ${c.total} vs ${c.threshold}</small></div></div>`).join('')}</div>`;
+ return `<div class="combat-log" aria-label="Combat summary">${m.combat.map(c=>`<div class="combat-event ${c.hit?'hit':'miss'}"><span class="combat-mark">${c.hit?'✦':'○'}</span><div><strong>${esc(c.attacker)}</strong> ${esc(c.method.toLowerCase())} against <strong>${esc(c.target)}</strong> <b>${c.effect?esc(c.effect):c.hit?'hit for '+c.damage+' damage':'missed'}</b><small>d20 ${c.roll} · total ${c.total} vs ${c.threshold}${c.damageRoll!=null?' · d'+c.damageSides+' '+c.damageRoll+(c.damageModifier?' + '+c.damageModifier:''):''}</small></div></div>`).join('')}</div>`;
 }
 const roles=[['Spellsword','A blade and a little forbidden magic.'],['Grave Scholar','Reads the traces that death leaves behind.'],['Wanderer','Patient with a bow, alert to the wild.'],['Hedge Witch','Knows the old names of things.']];
 function setup(){return `<section class="card"><span class="eyebrow">A new journey</span><h1>Who enters the inn?</h1><form id="setup-form"><label for="name">Character name</label><input id="name" maxlength="60" value="Traveler" required><fieldset><legend>Choose an archetype</legend>${roles.map(([name,desc],i)=>`<label class="role"><input type="radio" name="role" value="${esc(name)}" ${i===0?'checked':''}><span><b>${esc(name)}</b><small>${esc(desc)}</small><small class="role-skills"><span>Strong: ${esc(OGT.classSkills[name].strong.join(', '))}</span><span>Weak: ${esc(OGT.classSkills[name].weak.join(', '))}</span></small></span></label>`).join('')}</fieldset><button class="primary" type="submit">Begin adventure</button></form></section>`}
+function rollPanel(){
+ const r=pending.request,damage=r.kind==='damage',mod=r.modifier||0;
+ return `<section id="roll-panel" class="roll-panel" aria-label="${damage?'Damage roll':'Skill check'}"><div class="dice-header"><span class="eyebrow">${damage?'Damage roll · '+esc(r.weapon):'Skill check · '+esc(r.skill)}</span><h3>${damage?'Roll damage':'Test your '+esc(r.skill.toLowerCase())}</h3></div><p>${esc(pending.action)}</p>${damage?`<div class="dice-prior">Hit confirmed: d20 ${r.attackRoll} · total ${r.attackTotal} vs ${r.dc}</div>`:`<div class="dice-metrics"><div><small>Difficulty</small><b>DC ${r.dc}</b></div><div><small>${esc(r.skill)} modifier</small><b class="${mod<0?'weak-skill':'strong-skill'}">${mod>=0?'+':''}${mod}</b></div><div><small>Needed</small><b>${Math.max(1,r.dc-mod)>20?'Impossible':Math.max(1,r.dc-mod)+'+'}</b></div></div>`}<button type="button" id="roll-now" class="dice-face-button" aria-label="Roll d${r.sides}"><span class="die-art die-${r.sides}"><span>d${r.sides}</span></span><strong>Roll d${r.sides}</strong></button><div class="roll-buttons"><button type="button" id="cancel-roll">Cancel</button></div></section>`;
+}
+function rollPending(){
+ if(!pending)return;
+ const p=pending,rolled=1+Math.floor(Math.random()*p.request.sides),dice=[...p.dice,rolled],base=p.rewindIndex!==undefined?OGT.restore(s,p.rewindIndex):s;
+ const next=OGT.preview(base,p.action,dice);
+ if(next.request){pending={...p,dice,request:next.request};render();$('#roll-panel')?.scrollIntoView({block:'center'});return}
+ if(p.rewindIndex!==undefined)s=base;
+ send(p.action,{confirmed:true,dice});
+}
 function controls(){
  const choices=OGT.choices(s).slice(0,3),disabled=busy||pending;
  const skillClass=skill=>skill==='No roll'?'free':OGT.skillGroups.Combat.includes(skill)?'combat-skill':OGT.skillGroups['Lore & magic'].includes(skill)?'magic-skill':OGT.skillGroups.Conversation.includes(skill)?'social-skill':'explore-skill';
  return `<section class="composer" aria-label="Your next action"><div class="combat"><b>${s.stats.hp}/${s.stats.maxHp} HP</b> · ${s.gold||0} crowns <button type="button" class="auto-inline" data-auto="1">Auto-roll ${autoRoll()?'on':'off'}</button></div>
  ${s.enemy?`<div class="encounter"><div><b>${esc(s.enemy.name)}</b><small>${s.enemy.hp}/${s.enemy.max} HP · Defense ${s.enemy.ac}</small><progress aria-label="Enemy health" value="${s.enemy.hp}" max="${s.enemy.max}"></progress></div><div class="tactics"><button type="button" data-action="Guard" ${disabled?'disabled':''}>Guard</button><button type="button" data-action="Flee" ${disabled?'disabled':''}>Flee</button></div></div>`:''}
  <h2>What do you do?</h2>
- ${busy?'<p role="status">The narrator is writing…</p>':pending?`<div id="roll-panel" class="roll-panel" role="status"><span class="eyebrow">Skill check · ${esc(pending.skill)}</span><p>${esc(pending.action)}</p><div class="roll-buttons"><button type="button" id="cancel-roll">Cancel</button><button type="button" class="primary" id="roll-now">Roll d20 · ${OGT.skillBonus(s,pending.skill)>=0?'+':''}${OGT.skillBonus(s,pending.skill)}</button></div></div>`:choices.map(([skill,x])=>`<button type="button" class="suggestion ${skillClass(skill)}" data-action="${esc(x)}"><span class="skill-title">${esc(skill)}${skill==='No roll'?'':` <small>${OGT.skillBonus(s,skill)>=0?'+':''}${OGT.skillBonus(s,skill)}</small>`}</span><span class="action-text">${esc(x)}</span><span class="choice-arrow" aria-hidden="true">›</span></button>`).join('')}
+ ${busy?'<p role="status">The narrator is writing…</p>':pending?rollPanel():choices.map(([skill,x])=>{const r=OGT.preview(s,x).request;return `<button type="button" class="suggestion ${skillClass(skill)}" data-action="${esc(x)}"><span class="skill-title">${esc(r?.skill||'No roll')}${r?` <small>${r.modifier>=0?'+':''}${r.modifier} · DC ${r.dc}</small>`:''}</span><span class="action-text">${esc(x)}</span><span class="choice-arrow" aria-hidden="true">›</span></button>`}).join('')}
  <form id="action-form" class="input-row"><textarea id="action" rows="2" maxlength="2000" aria-label="Custom action" placeholder="Describe what you do…" ${disabled?'disabled':''}>${esc(draft)}</textarea><button id="send" type="submit" ${disabled?'disabled':''}>Send</button></form></section>`;
 }
 function story(){
@@ -97,7 +109,7 @@ function render(){$('#view').innerHTML=(!s.created?setup():({story,character,inv
 document.addEventListener('click',event=>{if(!event.target.closest('.round-menu'))document.querySelectorAll('.round-menu[open]').forEach(x=>x.open=false);
  const b=event.target.closest('button');if(!b||b.disabled)return;
  if(b.dataset.auto){toggleAuto();return}
- if(b.id==='roll-now'&&pending){const {action,rewindIndex}=pending;if(rewindIndex!==undefined)s=OGT.restore(s,rewindIndex);send(action,{confirmed:true});return}
+ if(b.id==='roll-now'&&pending){rollPending();return}
  if(b.id==='cancel-roll'){pending=null;render();return}
  if(b.id==='cancel-edit'){editing=null;render();return}
  if(b.dataset.regen!==undefined){const i=Number(b.dataset.regen);rewind(i,s.messages[i]?.text,true);return}
@@ -106,5 +118,6 @@ document.addEventListener('click',event=>{if(!event.target.closest('.round-menu'
 document.addEventListener('input',event=>{if(event.target.id==='action')draft=event.target.value});
 document.addEventListener('submit',event=>{if(event.target.id==='edit-form'){event.preventDefault();if(!editing)return;const value=$('#edit-text').value.trim();if(!value)return;const {type,index}=editing;if(type==='action')rewind(index,value);else{s.messages[index].text=value;editing=null;save();render()}return}if(event.target.id==='setup-form'){event.preventDefault();if(warning.startsWith('Save could not')&&!confirm('Replace the unreadable save?'))return;const data=new FormData(event.target);s={...OGT.createCampaign({name:String($('#name').value),class:String(data.get('role'))}),created:true,tab:'story',messages:[]};save();render();window.scrollTo(0,0)}else if(event.target.id==='action-form'){event.preventDefault();send($('#action').value)}});
 render();if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(reg=>reg.update()).catch(()=>{});
+
 
 
