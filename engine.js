@@ -51,21 +51,21 @@ const OGT={
  choices(s){
   const w=this.ensureProgress(s).world,q=w.quest,n=w.npcs;
   if(!s.stats.hp)return [['No roll','Recover']];
-  if(s.enemy)return [['Melee','Strike '+s.enemy.name],['Ranged','Shoot '+s.enemy.name],['Arcana','Cast at '+s.enemy.name],['No roll','Guard'],['No roll','Flee']];
+  if(s.enemy)return [['Melee','Strike '+s.enemy.name+' with your blade'],['Ranged','Shoot '+s.enemy.name+' from a distance'],['Arcana','Cast a spell at '+s.enemy.name]];
   if(w.location==='town'){
-   if(q.complete)return [['No roll','Travel to the next settlement'],['No roll','Rest at the inn']];
-   if(q.recovered)return [['No roll','Return the relic to '+n.patron.name],['Insight','Ask '+n.patron.name+' about the reward']];
+   if(q.complete)return [['No roll','Travel to the next settlement'],['No roll','Rest at the inn'],['No roll','Talk to '+n.patron.name]];
+   if(q.recovered)return [['No roll','Return the relic to '+n.patron.name],['No roll','Ask '+n.patron.name+' about the reward'],['No roll','Rest at the inn']];
    return [['No roll','Ask '+n.patron.name+' about the relic'],['Investigation','Search the market for clues'],['No roll','Travel to '+w.sites.wild.name]];
   }
   if(w.location==='wild'){
    if(q.crossed)return [['No roll','Travel to '+w.sites.ruin.name],['No roll','Return to '+w.sites.town.name],['No roll','Talk to '+n.guide.name]];
    return [['Athletics','Cross the obstacle'],['Investigation','Find a safer route'],['No roll','Ask '+n.guide.name+' for help'],['No roll','Return to '+w.sites.town.name]];
   }
-  return q.recovered?[['No roll','Return to '+w.sites.wild.name]]:q.cleared?[['No roll','Take the relic'],['Investigation','Search the chamber']]:[['Melee','Attack the '+q.enemy],['Stealth','Sneak past the guard'],['Persuasion','Negotiate with the guard'],['No roll','Return to '+w.sites.wild.name]];
+  return q.recovered?[['No roll','Return to '+w.sites.wild.name],['No roll','Search the chamber'],['No roll','Rest in the chamber']]:q.cleared?[['No roll','Take the relic'],['No roll','Search the chamber'],['No roll','Return to '+w.sites.wild.name]]:[['No roll','Attack the '+q.enemy],['Stealth','Sneak past the guard'],['Persuasion','Negotiate with the guard'],['No roll','Return to '+w.sites.wild.name]];
  },
  resolve(s,action,die=()=>Math.floor(Math.random()*20)+1){
   this.ensureProgress(s);const w=s.world,q=w.quest,n=w.npcs,p=s.stats,a=String(action).trim().toLowerCase();s.turn=(s.turn||0)+1;
-  const r=seeded(hash(w.seed+':'+w.chapter+':'+s.turn+':'+a));const vary=arr=>pick(arr,r);
+  const r=seeded(hash(w.seed+':'+w.chapter+':'+s.turn+':'+a+':'+(s.narrationRevision||0)));const vary=arr=>pick(arr,r);
   const say=(narration,roll='',extras={})=>{w.history.push({turn:s.turn,location:w.location,action:String(action).slice(0,200),result:narration.slice(0,240)});w.history=w.history.slice(-30);return {narration,roll,...extras}};
   const contact=(id,delta,note)=>{const old=s.relationships[id]||{score:0};s.relationships[id]={score:Math.max(-2,Math.min(3,old.score+delta)),note}};
   const gainXP=amount=>{p.xp+=amount;while(p.xp>=p.level*15){p.xp-=p.level*15;p.level++;p.maxHp+=4;p.hp=Math.min(p.maxHp,p.hp+4)}};
@@ -78,12 +78,13 @@ const OGT={
   if(s.enemy){
    let e=s.enemy;if(/\b(flee|escape|retreat|run away)\b/.test(a)){s.enemy=null;w.location='wild';return say('You withdraw along the old road, leaving the guard behind. '+describe(w))}
    if(!attack&&!/\b(guard|defend|block|dodge)\b/.test(a))return say(e.name+' keeps you within reach. You have a moment to defend yourself, withdraw, or attempt a strike.');
-   const guard=!attack,skill=/shoot/.test(a)?'Ranged':/cast/.test(a)?'Arcana':'Melee',d=die(),b=this.skillBonus(s,skill),hit=attack&&d+b>=e.ac;let damage=hit?Math.min(e.hp,Math.max(1,4+p.level+(d===20?5:0))):0;e.hp-=damage;
+   const guard=!attack,skill=/shoot/.test(a)?'Ranged':/cast/.test(a)?'Arcana':'Melee',d=guard?0:die(),b=this.skillBonus(s,skill),hit=attack&&d+b>=e.ac;let damage=hit?Math.min(e.hp,Math.max(1,4+p.level+(d===20?5:0))):0;e.hp-=damage;
    if(attack)this.practice(s,skill,hit);
    let log=guard?'Guard • defense raised':skill+' • d20 '+d+' '+(b<0?'− '+Math.abs(b):'+ '+b)+' vs '+e.ac+' • '+(hit?'Hit '+damage:'Miss');
-   if(!e.hp){defeat();return say(e.name+' gives ground at last. You find six crowns by the fallen guard, and the recess is unobstructed.',''+log+' • Victory')}
-   let loss=die()>=(guard?18:12)?5:0;p.hp=Math.max(0,p.hp-loss);if(!p.hp)s.enemy=null;
-   return say((guard?'You brace yourself and watch for an opening.':hit?vary(['Your blow rings against the guard’s armor.','The strike forces the guard back a pace.']):vary(['Your attack passes harmlessly wide.','The guard twists clear at the last moment.']))+' '+(loss?'The counterstroke leaves you gasping.':'You keep clear of the answering strike.')+'\n\n'+(p.hp?e.name+' remains between you and the relic.':'Your knees buckle as the chamber fades.'),log+' • −'+loss+' HP')
+   const combat=guard?[]:[{attacker:s.name,target:e.name,method:skill,roll:d,total:d+b,threshold:e.ac,hit,damage}];
+   if(!e.hp){defeat();return say(e.name+' gives ground at last. You find six crowns by the fallen guard, and the recess is unobstructed.',''+log+' • Victory',{combat})}
+   const counter=die(),defense=guard?18:12;let loss=counter>=defense?5:0;combat.push({attacker:e.name,target:s.name,method:'Counterstrike',roll:counter,total:counter,threshold:defense,hit:loss>0,damage:loss});p.hp=Math.max(0,p.hp-loss);if(!p.hp)s.enemy=null;
+   return say((guard?'You brace yourself and watch for an opening.':hit?vary(['Your blow rings against the guard’s armor.','The strike forces the guard back a pace.']):vary(['Your attack passes harmlessly wide.','The guard twists clear at the last moment.']))+' '+(loss?'The counterstroke leaves you gasping.':'You keep clear of the answering strike.')+'\n\n'+(p.hp?e.name+' remains between you and the relic.':'Your knees buckle as the chamber fades.'),log+' • −'+loss+' HP',{combat})
   }
   if(/\b(rest|sleep|camp)\b/.test(a)){if(w.location==='ruin'&&!q.cleared)return say('The guard is too close to rest safely.');p.hp=p.maxHp;return say('You settle somewhere sheltered. By the time you rise, the tension has gone from your limbs.','HP restored')}
   if(q.complete&&/next|new settlement|continue|journey/.test(a)&&w.location==='town'){
@@ -95,7 +96,7 @@ const OGT={
    if(/back|return|leave/.test(a)&&w.location!=='town')return move(w.location==='ruin'?'wild':'town');
    if(w.location==='town')return move('wild');if(w.location==='wild'&&q.crossed)return move('ruin');
   }
-  if(w.location==='town'&&q.recovered&&!q.complete&&/return|give|deliver|hand|offer|relic/.test(a)){q.complete=true;s.inventory=s.inventory.filter(x=>x!==q.relic);s.gold+=12;contact('patron',2,'You returned the missing relic.');gainXP(15);return say(n.patron.name+' unfolds the wrapping and holds '+q.relic+' to the light. “I thought I’d never see it again.”\n\nYou receive twelve crowns. The road leads on from '+w.sites.town.name+'.','Quest completed')}
+  if(w.location==='town'&&q.recovered&&!q.complete&&/\b(return|give|deliver|hand|offer)\b/.test(a)){q.complete=true;s.inventory=s.inventory.filter(x=>x!==q.relic);s.gold+=12;contact('patron',2,'You returned the missing relic.');gainXP(15);return say(n.patron.name+' unfolds the wrapping and holds '+q.relic+' to the light. “I thought I’d never see it again.”\n\nYou receive twelve crowns. The road leads on from '+w.sites.town.name+'.','Quest completed')}
   const talk=/\b(talk|ask|speak|question|tell|greet|persuade|negotiate|convince|help|chat)\b/.test(a);
   const search=/\b(search|inspect|look|listen|examine|investigate|read|study|observe|check|find)\b/.test(a);
   if(w.location==='town'){
@@ -116,4 +117,20 @@ const OGT={
   }
   return say('You pause in '+w.sites[w.location].name+'. '+w.sites[w.location].detail+'\n\n'+(w.location==='town'?'You can speak with '+n.patron.name+', investigate the market, rest, or leave for '+w.sites.wild.name+'.':w.location==='wild'?'Try inspecting the trail, crossing the obstacle, speaking with '+n.guide.name+', or returning to town.':'The guard and the relic are the obvious points of interest. You can examine them, negotiate, sneak, or withdraw.'),'',{note:'That specific action was not understood by the offline rules.'});
  }
+};
+
+
+OGT.checkpoint=function(state){
+ const {messages,tab,created,autoRoll,...game}=state;
+ const copy=JSON.parse(JSON.stringify(game));return copy;
+};
+OGT.preview=function(state,action){
+ const copy=JSON.parse(JSON.stringify(this.checkpoint(state)));let count=0;
+ const result=this.resolve(copy,action,()=>{count++;return 10});
+ const skill=(result.roll||'').split(' • ')[0];
+ return {rolls:count,skill:Object.values(this.skillGroups).flat().includes(skill)?skill:null};
+};
+OGT.restore=function(state,index){
+ const entry=state.messages[index];if(entry?.kind!=='player'||!entry.before)throw Error('Turn checkpoint unavailable');
+ return {...JSON.parse(JSON.stringify(entry.before)),created:true,tab:'story',autoRoll:state.autoRoll,messages:state.messages.slice(0,index)};
 };

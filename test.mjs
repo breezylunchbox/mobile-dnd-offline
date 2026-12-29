@@ -27,3 +27,37 @@ s.stats.hp=30;game.resolve(s,'heal');assert.equal(s.stats.hp,36);assert.ok(!s.in
 const legacy={name:'Old',class:'Spellsword',stats:{hp:31,maxHp:36,level:3},inventory:['Keepsake'],flags:{rescued:true},turn:9,gold:17,relationships:{Greg:{score:3,note:'Friend'}}};
 game.ensureProgress(legacy);assert.ok(legacy.world);assert.equal(legacy.gold,17);assert.equal(legacy.stats.hp,31);assert.equal(legacy.inventory[0],'Keepsake');assert.equal(legacy.relationships.Greg.score,3);
 console.log('25 generated worlds, branching quests, stable seeds, checks, combat, progression, save/reload and migration passed.');
+
+
+const checkState=make(123);
+const stateBefore=JSON.stringify(checkState);
+const info=game.preview(checkState,'Search the market for clues');
+assert.equal(info.skill,'Investigation');assert.equal(info.rolls,1);
+assert.equal(JSON.stringify(checkState),stateBefore);
+assert.equal(game.preview(checkState,'Ask about the reward').skill,null);
+const before=game.checkpoint(checkState);
+const first=game.resolve(checkState,'Search the market for clues',()=>20);
+assert.ok(checkState.world.quest.foundClue);
+checkState.messages=[{kind:'gm',text:'Start'},{kind:'player',text:'Search the market for clues',before,dice:[20]},{kind:'gm',text:first.narration}];
+checkState.autoRoll=false;
+const restored=game.restore(checkState,1);
+assert.equal(restored.messages.length,1);
+assert.equal(restored.world.quest.foundClue,false);
+assert.equal(restored.turn,0);
+assert.equal(restored.autoRoll,false);
+assert.equal(game.resolve(restored,'Search the market for clues',()=>20).roll,first.roll);
+let combatState=make(7);
+game.resolve(combatState,'Travel to '+combatState.world.sites.wild.name);
+game.resolve(combatState,'Ask for help');
+game.resolve(combatState,'Travel to '+combatState.world.sites.ruin.name);
+game.resolve(combatState,'Attack the '+combatState.world.quest.enemy);
+assert.equal(game.choices(combatState).length,3);
+const combatPreview=game.preview(combatState,'Strike');
+assert.equal(combatPreview.skill,'Melee');
+const fight=game.resolve(combatState,'Strike',()=>12);
+assert.equal(fight.combat.length,2);
+assert.equal(fight.combat[0].attacker,'Test');
+assert.equal(fight.combat[0].target,combatState.enemy.name);
+assert.equal(fight.combat[1].damage,5);
+assert.equal(game.preview(combatState,'Guard').skill,null);
+console.log('Turn checkpoints, non-mutating roll preview, preserved dice and structured combat summaries passed.');

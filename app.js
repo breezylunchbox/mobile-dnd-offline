@@ -1,7 +1,7 @@
 const blank={tab:'story',created:false,name:'',class:'',messages:[],turn:0,stats:{hp:36,maxHp:36,level:3},inventory:[],flags:{},gold:0};
 const $=q=>document.querySelector(q);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let warning='',busy=false,draft='';
+let warning='',busy=false,draft='',pending=null,editing=null;
 function load(){try{const raw=localStorage.getItem('ogtState');return raw?JSON.parse(raw):null}catch{warning='Save could not be read. It has not been overwritten.';return null}}
 const saved=load();
 let s=saved&&typeof saved==='object'?{...structuredClone(blank),...saved,stats:{...blank.stats,...saved.stats,hp:saved.stats?.hp??saved.stats?.HP??36,maxHp:saved.stats?.maxHp??saved.stats?.maxHP??36},flags:{...saved.flags},messages:Array.isArray(saved.messages)?saved.messages:[],inventory:Array.isArray(saved.inventory)?saved.inventory:[]}:structuredClone(blank);
@@ -10,6 +10,7 @@ if(!['story','character','inventory','menu'].includes(s.tab))s.tab='story';
 if(s.created){const migrated=!s.world;OGT.ensureProgress(s);if(migrated&&s.messages.length){s.messages.push({kind:'gm',text:OGT.intro(s),location:OGT.location(s),note:'Your earlier chronicle and character have been preserved.'});save()}}
 function save(){try{localStorage.setItem('ogtState',JSON.stringify(s));warning=''}catch{warning='Storage unavailable. Your adventure may not survive a reload.'}}
 function provider(){try{return localStorage.getItem('ogtProvider')==='ollama'?'ollama':'mock'}catch{return 'mock'}}
+function autoRoll(){return s.autoRoll!==false}
 function sceneLocation(){return OGT.location(s)}
 function outcome(roll){return /Failure|Miss/.test(roll||'')?'Failure':/Success|Hit /.test(roll||'')?'Success':roll?'Resolved':'No roll'}
 function prose(t){
@@ -23,11 +24,64 @@ function prose(t){
 function snapshot(){return {hp:s.stats.hp,level:s.stats.level,gold:s.gold||0,inventory:[...s.inventory],skills:structuredClone(s.skills||{}),relationships:structuredClone(s.relationships||{})}}
 function changes(before,after){const result=[];for(const [key,label] of [['hp','HP'],['gold','crowns'],['level','level']]){let d=after[key]-before[key];if(d)result.push((d>0?'+':'')+d+' '+label)}const counts=a=>a.reduce((m,v)=>(m.set(v,(m.get(v)||0)+1),m),new Map());const b=counts(before.inventory),a=counts(after.inventory);for(const item of new Set([...b.keys(),...a.keys()])){const d=(a.get(item)||0)-(b.get(item)||0);if(d)result.push((d>0?'+':'')+d+' '+item)}for(const [key,v] of Object.entries(after.skills)){const old=before.skills[key]||{rank:0,progress:0};if(v.rank>old.rank)result.push(key+' improved to +'+OGT.skillBonus(s,key));else if(v.progress>old.progress)result.push(key+' +'+(v.progress-old.progress)+' practice')}for(const [key,v] of Object.entries(after.relationships)){const old=before.relationships[key];if(!old||old.score!==v.score)result.push(OGT.contact(s,key).name+': '+OGT.disposition(v.score))}return result}
 function go(tab){if(!s.created)return;s.tab=tab;save();render();if(tab==='story')$('#latest')?.scrollIntoView({block:'end'});else window.scrollTo(0,0)}
-async function send(action=draft){action=String(action??'').trim();if(!action||busy||!s.created)return;const campaign=s;const before=snapshot(),at=sceneLocation();const result=OGT.resolve(s,action);const reply={kind:'gm',text:result.narration,roll:result.roll||'',location:sceneLocation(),changes:changes(before,snapshot()),note:result.note||''};s.messages.push({kind:'player',text:action,location:at,outcome:outcome(reply.roll)},reply);draft='';busy=provider()==='ollama';save();render();$('#latest')?.scrollIntoView({block:'end'});if(!busy)return;try{const text=await OGTModel.ollama.narrate(result,{...s,messages:s.messages.slice(-8)});if(typeof text==='string'&&text.trim())reply.text=text;else throw Error('Empty response')}catch{reply.note='Local model unavailable; rules narration used.'}finally{busy=false;if(s===campaign){save();render();if(s.tab==='story')$('#latest')?.scrollIntoView({block:'end'})}}}
+async function send(action=draft,options={}){
+ action=String(action??'').trim();if(!action||busy||!s.created)return;
+ if(pending&&!options.confirmed)return;
+ if(!autoRoll()&&!options.confirmed){
+  const preview=OGT.preview(s,action);
+  if(preview.skill&&preview.rolls){pending={action,skill:preview.skill};draft='';render();$('#roll-panel')?.scrollIntoView({block:'center'});return}
+ }
+ pending=null;editing=null;
+ const campaign=s,before=snapshot(),checkpoint=OGT.checkpoint(s),at=sceneLocation(),dice=[];
+ const die=()=>{const d=options.dice?.[dice.length]??(1+Math.floor(Math.random()*20));dice.push(d);return d};
+ const result=OGT.resolve(s,action,die);
+ const reply={kind:'gm',text:result.narration,roll:result.roll||'',combat:result.combat||[],location:sceneLocation(),changes:changes(before,snapshot()),note:result.note||''};
+ s.messages.push({kind:'player',text:action,location:at,outcome:outcome(reply.roll),before:checkpoint,dice},reply);
+ const checkpoints=s.messages.filter(m=>m.before);if(checkpoints.length>100)delete checkpoints[0].before;
+ draft='';busy=provider()==='ollama';save();render();$('#latest')?.scrollIntoView({block:'end'});
+ if(!busy)return;
+ try{const recent=s.messages.slice(-8).map(({before,dice,...m})=>m);const text=await OGTModel.ollama.narrate(result,{...OGT.checkpoint(s),messages:recent});if(typeof text==='string'&&text.trim())reply.text=text;else throw Error('Empty response')}catch{reply.note='Local model unavailable; rules narration used.'}
+ finally{busy=false;if(s===campaign){save();render();if(s.tab==='story')$('#latest')?.scrollIntoView({block:'end'})}}
+}
+function toggleAuto(){s.autoRoll=!autoRoll();save();render()}
+function rewind(index,action,regenerate=false){
+ if(busy||pending)return;
+ const entry=s.messages[index];if(!entry?.before)return;
+ if(s.messages.length>index+2&&!confirm('Return to this turn? All later actions and their consequences will be removed.'))return;
+ const dice=regenerate?entry.dice:undefined,revision=(s.narrationRevision||0)+1;
+ const restored=OGT.restore(s,index);
+ if(!regenerate&&!autoRoll()){const preview=OGT.preview(restored,action);if(preview.skill&&preview.rolls){pending={action,skill:preview.skill,rewindIndex:index};editing=null;draft='';render();$('#roll-panel')?.scrollIntoView({block:'center'});return}}
+ s=restored;if(regenerate)s.narrationRevision=revision;
+ draft='';editing=null;send(action,{confirmed:true,dice});
+}
+function roundMenu(m,i){
+ const player=s.messages[i-1],canRedo=player?.kind==='player'&&!!player.before;
+ return `<details class="round-menu"><summary aria-label="Turn options" title="Turn options">···</summary><div class="round-popover"><button type="button" data-edit-narration="${i}" ${busy||pending?'disabled':''}>Edit narration</button><button type="button" data-regen="${i-1}" ${!canRedo||busy||pending?'disabled':''}>Regenerate response</button><button type="button" data-edit-action="${i-1}" ${!canRedo||busy||pending?'disabled':''}>Edit action & replay</button><button type="button" data-auto="1">Auto-roll <span class="toggle ${autoRoll()?'on':''}">${autoRoll()?'On':'Off'}</span></button>${!canRedo?'<small>Replay is unavailable for this entry.</small>':''}</div></details>`;
+}
+function editor(){
+ if(!editing)return '';
+ const m=s.messages[editing.index];if(!m)return '';
+ return `<form id="edit-form" class="turn-editor"><label for="edit-text">${editing.type==='action'?'Edit your action':'Edit narration'}</label><textarea id="edit-text" rows="5" maxlength="${editing.type==='action'?2000:20000}" required>${esc(m.text)}</textarea><p class="label">${editing.type==='action'?'Replays the turn from its saved state. Later turns will be removed.':'Changes the written chronicle only. Rolls and game state stay unchanged.'}</p><div class="edit-buttons"><button type="button" id="cancel-edit">Cancel</button><button type="submit" class="primary">${editing.type==='action'?'Replay':'Save'}</button></div></form>`;
+}
+function combatLog(m){
+ if(!Array.isArray(m.combat)||!m.combat.length)return '';
+ return `<div class="combat-log" aria-label="Combat summary">${m.combat.map(c=>`<div class="combat-event ${c.hit?'hit':'miss'}"><span class="combat-mark">${c.hit?'✦':'○'}</span><div><strong>${esc(c.attacker)}</strong> ${esc(c.method.toLowerCase())} against <strong>${esc(c.target)}</strong> <b>${c.hit?'hit for '+c.damage+' damage':'missed'}</b><small>d20 ${c.roll} · total ${c.total} vs ${c.threshold}</small></div></div>`).join('')}</div>`;
+}
 const roles=[['Spellsword','A blade and a little forbidden magic.'],['Grave Scholar','Reads the traces that death leaves behind.'],['Wanderer','Patient with a bow, alert to the wild.'],['Hedge Witch','Knows the old names of things.']];
 function setup(){return `<section class="card"><span class="eyebrow">A new journey</span><h1>Who enters the inn?</h1><form id="setup-form"><label for="name">Character name</label><input id="name" maxlength="60" value="Traveler" required><fieldset><legend>Choose an archetype</legend>${roles.map(([name,desc],i)=>`<label class="role"><input type="radio" name="role" value="${esc(name)}" ${i===0?'checked':''}><span><b>${esc(name)}</b><small>${esc(desc)}</small><small class="role-skills"><span>Strong: ${esc(OGT.classSkills[name].strong.join(', '))}</span><span>Weak: ${esc(OGT.classSkills[name].weak.join(', '))}</span></small></span></label>`).join('')}</fieldset><button class="primary" type="submit">Begin adventure</button></form></section>`}
-function controls(){return `<section class="composer" aria-label="Your next action"><div class="combat"><b>${s.stats.hp}/${s.stats.maxHp} HP</b> · ${s.gold||0} crowns${s.enemy?' · '+esc(s.enemy.name)+' '+s.enemy.hp+'/'+s.enemy.max+' HP':''}</div><h2>What do you do?</h2>${busy?'<p role="status">The narrator is writing…</p>':OGT.choices(s).map(([skill,x])=>`<button type="button" class="suggestion" data-action="${esc(x)}"><b>${esc(skill)}</b><span>${esc(x)}</span></button>`).join('')}<form id="action-form" class="input-row"><textarea id="action" rows="2" maxlength="2000" aria-label="Custom action" placeholder="Describe what you do…" ${busy?'disabled':''}>${esc(draft)}</textarea><button id="send" type="submit" ${busy?'disabled':''}>Send</button></form></section>`}
-function story(){if(!s.messages.length){s.messages=[{kind:'gm',text:OGT.intro(s),location:sceneLocation()}];save()}return `<div class="chapter"><span class="eyebrow">Riverbound chronicles</span><h1>Chapter ${s.world.chapter+1} · ${esc(s.world.sites.town.name)}</h1></div>${s.messages.map((m,i)=>m.kind==='player'?`<article class="message player"><div class="speaker"><span class="avatar">${esc(s.name.slice(0,1).toUpperCase())}</span><b>${esc(s.name)}</b><span class="status ${outcome(s.messages[i+1]?.roll).toLowerCase().replace(' ','-')}">${esc(m.outcome||outcome(s.messages[i+1]?.roll))}</span></div>${esc(m.text)}</article>`:`<article class="message gm"><div class="scene"><span class="eyebrow">Chronicle</span><h2>${esc(m.location||'Earlier in the adventure')}</h2></div>${prose(m.text)}${m.roll||m.changes?.length?`<div class="roll ${outcome(m.roll).toLowerCase()}">${m.roll?`<b>${esc(m.roll)}</b>`:''}${(m.changes||[]).map(x=>`<div>${esc(x)}</div>`).join('')}</div>`:''}${m.note?`<small>${esc(m.note)}</small>`:''}</article>`).join('')}${controls()}<div id="latest"></div>`}
+function controls(){
+ const choices=OGT.choices(s).slice(0,3),disabled=busy||pending;
+ const skillClass=skill=>skill==='No roll'?'free':OGT.skillGroups.Combat.includes(skill)?'combat-skill':OGT.skillGroups['Lore & magic'].includes(skill)?'magic-skill':OGT.skillGroups.Conversation.includes(skill)?'social-skill':'explore-skill';
+ return `<section class="composer" aria-label="Your next action"><div class="combat"><b>${s.stats.hp}/${s.stats.maxHp} HP</b> · ${s.gold||0} crowns <button type="button" class="auto-inline" data-auto="1">Auto-roll ${autoRoll()?'on':'off'}</button></div>
+ ${s.enemy?`<div class="encounter"><div><b>${esc(s.enemy.name)}</b><small>${s.enemy.hp}/${s.enemy.max} HP · Defense ${s.enemy.ac}</small><progress aria-label="Enemy health" value="${s.enemy.hp}" max="${s.enemy.max}"></progress></div><div class="tactics"><button type="button" data-action="Guard" ${disabled?'disabled':''}>Guard</button><button type="button" data-action="Flee" ${disabled?'disabled':''}>Flee</button></div></div>`:''}
+ <h2>What do you do?</h2>
+ ${busy?'<p role="status">The narrator is writing…</p>':pending?`<div id="roll-panel" class="roll-panel" role="status"><span class="eyebrow">Skill check · ${esc(pending.skill)}</span><p>${esc(pending.action)}</p><div class="roll-buttons"><button type="button" id="cancel-roll">Cancel</button><button type="button" class="primary" id="roll-now">Roll d20 · ${OGT.skillBonus(s,pending.skill)>=0?'+':''}${OGT.skillBonus(s,pending.skill)}</button></div></div>`:choices.map(([skill,x])=>`<button type="button" class="suggestion ${skillClass(skill)}" data-action="${esc(x)}"><span class="skill-title">${esc(skill)}${skill==='No roll'?'':` <small>${OGT.skillBonus(s,skill)>=0?'+':''}${OGT.skillBonus(s,skill)}</small>`}</span><span class="action-text">${esc(x)}</span><span class="choice-arrow" aria-hidden="true">›</span></button>`).join('')}
+ <form id="action-form" class="input-row"><textarea id="action" rows="2" maxlength="2000" aria-label="Custom action" placeholder="Describe what you do…" ${disabled?'disabled':''}>${esc(draft)}</textarea><button id="send" type="submit" ${disabled?'disabled':''}>Send</button></form></section>`;
+}
+function story(){
+ if(!s.messages.length){s.messages=[{kind:'gm',text:OGT.intro(s),location:sceneLocation()}];save()}
+ return `<div class="chapter"><span class="eyebrow">Riverbound chronicles</span><h1>Chapter ${s.world.chapter+1} · ${esc(s.world.sites.town.name)}</h1></div>${s.messages.map((m,i)=>m.kind==='player'?`<article class="message player"><div class="speaker"><span class="avatar">${esc(s.name.slice(0,1).toUpperCase())}</span><b>${esc(s.name)}</b><span class="status ${outcome(s.messages[i+1]?.roll).toLowerCase().replace(' ','-')}">${esc(m.outcome||outcome(s.messages[i+1]?.roll))}</span></div>${esc(m.text)}${editing?.index===i?editor():''}</article>`:`<article class="message gm"><div class="scene"><div><span class="eyebrow">Chronicle</span><h2>${esc(m.location||'Earlier in the adventure')}</h2></div>${roundMenu(m,i)}</div><div class="narration">${prose(m.text)}</div>${editing?.index===i?editor():''}${combatLog(m)}${m.roll||m.changes?.length?`<div class="roll ${outcome(m.roll).toLowerCase()}">${m.roll?`<b>${esc(m.roll)}</b>`:''}${(m.changes||[]).map(x=>`<div>${esc(x)}</div>`).join('')}</div>`:''}${m.note?`<small>${esc(m.note)}</small>`:''}</article>`).join('')}${controls()}<div id="latest"></div>`;
+}
 function character(){
  OGT.ensureProgress(s);
  const groups=Object.entries(OGT.skillGroups).map(([group,skills])=>'<section class="skill-group"><h3>'+esc(group)+'</h3>'+skills.map(key=>{
@@ -38,10 +92,19 @@ function character(){
  return '<section class="card character-summary"><span class="eyebrow">Character</span><h1>'+esc(s.name)+'</h1><p>'+esc(s.class)+' · Level '+s.stats.level+'</p><p>HP '+s.stats.hp+'/'+s.stats.maxHp+'</p><progress class="health" aria-label="Health" value="'+s.stats.hp+'" max="'+s.stats.maxHp+'"></progress><p>XP '+s.stats.xp+'/'+(s.stats.level*15)+'</p><progress aria-label="Experience" value="'+s.stats.xp+'" max="'+(s.stats.level*15)+'"></progress><p>'+ (s.gold||0)+' crowns</p><p class="label">'+esc(roles.find(r=>r[0]===s.class)?.[1]||'')+'</p></section><section class="card"><h2>Skills & practice</h2><p class="label">Checks train the skill used. Success earns 2 practice; failure earns 1. Higher bonuses require more practice.</p>'+groups+'</section><section class="card"><h2>Relationships</h2><p class="label">Your choices shape the people you meet.</p>'+contacts+'</section>'
 }
 function inventory(){return `<section class="card"><h1>Satchel</h1>${s.inventory.map(x=>`<div class="item"><span>${esc(x)}</span>${x.includes('Draught')?'<button class="use" data-use="Heal" '+(busy||!s.stats.hp?'disabled':'')+'>Drink</button>':x.includes('Letter')?'<button class="use" data-use="Read letter" '+(busy||!s.stats.hp?'disabled':'')+'>Read</button>':'<small>Carried</small>'}</div>`).join('')||'<p>Empty</p>'}</section>`}
-function menu(){return `<section class="card"><h1>Campaign</h1><p>Victories: ${s.flags.wins||0}</p><button id="mode" class="menu-row" ${busy?'disabled':''}>Narrator <span>${provider()==='ollama'?'Local Ollama':'Offline rules'}</span></button><p class="label">Procedural offline rules generate a seeded world with persistent choices. They interpret common actions, but are not a language model. Ollama requires a running local service.</p><button id="reset" class="menu-row" ${busy?'disabled':''}>Reset campaign</button></section>`}
+function menu(){return `<section class="card"><h1>Campaign</h1><p>Victories: ${s.flags.wins||0}</p><button type="button" data-auto="1" class="menu-row">Auto-roll skill checks <span>${autoRoll()?"On":"Off"}</span></button><button id="mode" class="menu-row" ${busy?'disabled':''}>Narrator <span>${provider()==='ollama'?'Local Ollama':'Offline rules'}</span></button><p class="label">Procedural offline rules generate a seeded world with persistent choices. They interpret common actions, but are not a language model. Ollama requires a running local service.</p><button id="reset" class="menu-row" ${busy?'disabled':''}>Reset campaign</button></section>`}
 function render(){$('#view').innerHTML=(!s.created?setup():({story,character,inventory,menu}[s.tab]||story)())+(warning?`<p role="alert">${esc(warning)}</p>`:'');document.querySelectorAll('.tabs button').forEach(b=>{b.classList.toggle('active',b.dataset.tab===s.tab);b.disabled=!s.created});$('#profile').disabled=!s.created;$('#menu').disabled=!s.created;}
-document.addEventListener('click',event=>{const b=event.target.closest('button');if(!b||b.disabled)return;if(b.dataset.tab)go(b.dataset.tab);else if(b.id==='profile')go('character');else if(b.id==='menu')go('menu');else if(b.dataset.action)send(b.dataset.action);else if(b.dataset.use){s.tab='story';send(b.dataset.use)}else if(b.id==='mode'){try{localStorage.setItem('ogtProvider',provider()==='ollama'?'mock':'ollama');render()}catch{warning='Cannot save narrator setting';render()}}else if(b.id==='reset'&&confirm('Reset campaign? This deletes your current adventure.')){s=structuredClone(blank);draft='';save();render();window.scrollTo(0,0)}});
+document.addEventListener('click',event=>{if(!event.target.closest('.round-menu'))document.querySelectorAll('.round-menu[open]').forEach(x=>x.open=false);
+ const b=event.target.closest('button');if(!b||b.disabled)return;
+ if(b.dataset.auto){toggleAuto();return}
+ if(b.id==='roll-now'&&pending){const {action,rewindIndex}=pending;if(rewindIndex!==undefined)s=OGT.restore(s,rewindIndex);send(action,{confirmed:true});return}
+ if(b.id==='cancel-roll'){pending=null;render();return}
+ if(b.id==='cancel-edit'){editing=null;render();return}
+ if(b.dataset.regen!==undefined){const i=Number(b.dataset.regen);rewind(i,s.messages[i]?.text,true);return}
+ if(b.dataset.editAction!==undefined||b.dataset.editNarration!==undefined){editing={type:b.dataset.editAction!==undefined?'action':'narration',index:Number(b.dataset.editAction??b.dataset.editNarration)};render();$('#edit-text')?.focus();return}
+ if(b.dataset.tab)go(b.dataset.tab);else if(b.id==='profile')go('character');else if(b.id==='menu')go('menu');else if(b.dataset.action)send(b.dataset.action);else if(b.dataset.use){s.tab='story';send(b.dataset.use)}else if(b.id==='mode'){try{localStorage.setItem('ogtProvider',provider()==='ollama'?'mock':'ollama');render()}catch{warning='Cannot save narrator setting';render()}}else if(b.id==='reset'&&confirm('Reset campaign? This deletes your current adventure.')){s=structuredClone(blank);draft='';pending=null;editing=null;save();render();window.scrollTo(0,0)}});
 document.addEventListener('input',event=>{if(event.target.id==='action')draft=event.target.value});
-document.addEventListener('submit',event=>{if(event.target.id==='setup-form'){event.preventDefault();if(warning.startsWith('Save could not')&&!confirm('Replace the unreadable save?'))return;const data=new FormData(event.target);s={...OGT.createCampaign({name:String($('#name').value),class:String(data.get('role'))}),created:true,tab:'story',messages:[]};save();render();window.scrollTo(0,0)}else if(event.target.id==='action-form'){event.preventDefault();send($('#action').value)}});
+document.addEventListener('submit',event=>{if(event.target.id==='edit-form'){event.preventDefault();if(!editing)return;const value=$('#edit-text').value.trim();if(!value)return;const {type,index}=editing;if(type==='action')rewind(index,value);else{s.messages[index].text=value;editing=null;save();render()}return}if(event.target.id==='setup-form'){event.preventDefault();if(warning.startsWith('Save could not')&&!confirm('Replace the unreadable save?'))return;const data=new FormData(event.target);s={...OGT.createCampaign({name:String($('#name').value),class:String(data.get('role'))}),created:true,tab:'story',messages:[]};save();render();window.scrollTo(0,0)}else if(event.target.id==='action-form'){event.preventDefault();send($('#action').value)}});
 render();if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(reg=>reg.update()).catch(()=>{});
+
 
