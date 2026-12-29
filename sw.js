@@ -1,4 +1,4 @@
-const version='ogt-offline-v3';
+const version='ogt-offline-v4';
 const files=['./','index.html','styles.css','engine.js','model-adapter.js','app.js','manifest.json'];
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const cache=await caches.open(version);
@@ -6,7 +6,7 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
  await self.skipWaiting();
 })()));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
- await caches.delete('ogt-offline-v1');
+ await Promise.all(['ogt-offline-v1','ogt-offline-v3'].map(k=>caches.delete(k)));
  await self.clients.claim();
 })()));
 self.addEventListener('fetch',event=>{
