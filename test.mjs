@@ -27,3 +27,16 @@ s.stats.hp=1;move('Guard',1);move('Attack',12);
 assert.equal(s.stats.hp,0);
 move('Wake up');
 assert.equal(s.stats.hp,s.stats.maxHp);
+
+s=game.createCampaign({name:'Mira',class:'Wanderer'});
+for(let step=0;step<4;step++){
+ const options=game.choices(s);
+ assert.equal(options.length,3);
+ for(const [skill,label] of options.slice(0,2)){
+  assert.match(move(label,1).roll,/Failure/);
+  assert.match(game.resolve(structuredClone(s),label,()=>20).roll,/Success/);
+ }
+ assert.ok(!move(options[2][1]).roll);
+}
+assert.equal(s.gold,12);
+assert.ok(s.flags.rescued);

@@ -70,3 +70,67 @@ const OGT = {
     return say('The room holds its breath. Try one of the actions below.');
   }
 };
+const opening = 'Rain runs down the inside of the Gilded Eel’s windows. Greg sets a third cup between you and the empty chair.\n\n“Don’t drink hers. She’s been walking home for nine years.”\n\nA black envelope nudges your wrist. A bell sounds beneath the hearth, and the tea in the third cup ripples in time.';
+const scenes = [
+ ['Perception','Trace the bell beneath the hearth','Investigation','Hold the envelope to the flame','Ask Greg about the empty chair',
+ 'Beneath the copper grate you find a ferry ticket punched with tomorrow’s date. On the back, a child has written MIRA in careful capitals.',
+ 'Firelight draws a street map out of the wax. The river runs straight through the tavern, with a little cross beneath your chair.',
+ 'Greg folds a towel into a boat. “Mira was my daughter. She took the last ferry the night they dammed the river.” He pushes the boat toward the hearth. “Listen.”'],
+ ['Insight','Watch Greg as the bell rings','Dexterity','Catch the shadow under the grate','Read the ferryman’s letter',
+ 'Greg mouths the toll a beat before it sounds. “I taught her that tune,” he admits. “Three short notes meant come and get me.”',
+ 'You pin a strip of shadow beneath your boot. It wriggles free, leaving a wet brass latch in your palm.',
+ '“One passenger remains unclaimed,” the letter reads. “Next of kin may collect her at low water.” A latch lifts. Cold steps run down to a river where the cellar ought to be.'],
+ ['Athletics','Haul the ferry to the steps','Arcana','Light the drowned lantern','Call Mira across the water',
+ 'The rope cuts a red line across your palm. As the ferry draws alongside, you see hundreds of names carved into the gunwale. Only one is still wet.',
+ 'A green wick flares underwater. In its light a girl in a yellow coat sits at the tiller, her boots barely touching the deck.',
+ '“I can hear you,” calls a girl from the mist. “But the man with the silver face wants a fare for every year I’ve been gone.”'],
+ ['Persuasion','Challenge the ferryman’s toll','Stealth','Smuggle Mira past the watch','Offer the brass coin',
+ '“One crossing, one fare,” you insist. The ferryman consults his ledger and scratches out eight debts. Mira leaps ashore.',
+ 'You tuck Mira into the folds of a sail. The watch counts shadows as you pass. She has none.',
+ 'The coin spins on the deck for nine long seconds. “Exact change,” the ferryman sighs. Mira takes your hand. Upstairs, a cup rattles against its saucer.']
+];
+const resolveBase=OGT.resolve;
+OGT.choices=s=>{
+ if(!s.stats.hp)return [['Recover','Wake up']];
+ if(s.enemy)return [['Melee','Strike'],s.class==='Wanderer'?['Ranged','Shoot']:['Arcana','Cast'],['No roll','Flee']];
+ if(s.flags.rescued)return [['Combat','Attack the arena champion'],['Perception','Search the riverbank'],['No roll','Rest at the inn']];
+ const row=scenes[s.flags.scene||0];
+ return [[row[0],row[1]],[row[2],row[3]],['No roll',row[4]]];
+};
+OGT.resolve=function(s,action,die=()=>OGTDie()){
+ const a=action.trim().toLowerCase(), f=s.flags;
+ if(!s.stats.hp||s.enemy||/\b(heal|potion|draught|attack|fight|strike|slash|shoot|cast|stab|hit|sleep|rest)\b/.test(a))
+   return resolveBase(s,action,die);
+ if(f.rescued){
+   if(/search|look|inspect/.test(a)){
+     s.turn++;
+     const r=die(),ok=r+2>=12;
+     if(ok)s.gold=(s.gold||0)+1;
+     return {roll:'Perception • '+r+' + 2 vs 12 • '+(ok?'Success':'Failure'),narration:ok?'A crown glints between the reeds. Beyond it, torchlight marks the arena.':'The tide has swept the banks clean. The arena bell calls from upstream.'};
+   }
+   s.turn++;
+   return {narration:'Mira turns the little paper boat over in her hands. “Greg says you can earn a fortune in the ring. He also says he used to have two good eyes.”'};
+ }
+ const n=f.scene||0,row=scenes[n], choices=this.choices(s);
+ let i=choices.findIndex(c=>c[1].toLowerCase()===a);
+ if(i<0){
+   const patterns=[[/bell|listen|hearth|search/,/envelope|flame|map|open/],[/greg|bell|watch/,/shadow|grate|catch/],[/haul|rope|pull/,/light|lantern|magic/],[/persuade|argue|challenge/,/sneak|smuggle|hide/]][n];
+   i=patterns.findIndex(re=>re.test(a));
+   if(i<0&&/ask|talk|speak|call|read|offer|coin|letter/.test(a))i=2;
+ }
+ if(i<0)return resolveBase(s,action,die);
+ s.turn++;
+ let roll='';
+ if(i<2){
+   const r=die(),bonus=['Wanderer','Grave Scholar','Spellsword','Hedge Witch'].indexOf(s.class)%2===i?4:2;
+   const dc=11+n,ok=r+bonus>=dc;
+   roll=row[i*2]+' • d20 '+r+' + '+bonus+' vs '+dc+' • '+(ok?'Success':'Failure');
+   if(!ok)return {roll,narration:['The hearth spits ash into your eyes. Greg shields the envelope with his hand. “Easy. It’s the only one she’s sent.”','The grate snaps shut. “It opens for the words on the letter,” Greg whispers.','A surge of black water throws you back. A small voice calls through the fog. “Is someone there?”','The ferryman lowers his pole across the gangway. “The coin, then. Or try your luck again.”'][n]};
+ }
+ f.scene=(n+1)%4;
+ if(n===0)f.map=true;
+ if(n===1){f.bell=true;f.cellar=true}
+ if(n===3){f.rescued=true;f.cellar=false;s.gold=(s.gold||0)+12}
+ return {roll,narration:row[5+i]+(n===3?'\n\nGreg drops the towel. “Your tea’s gone cold.” Mira laughs. “Then put the kettle on.”\n\nMira is home. You earn twelve crowns.':'\n\n'+['A second chime rattles the grate. Greg pulls a folded letter from his apron.','Behind the grate, steps lead to a flooded landing. A lantern hangs beneath the water beside a slack ferry rope.','The ferryman blocks the gangway. You feel a brass coin warming in your pocket.'][n])};
+};
+function OGTDie(){return 1+Math.floor(Math.random()*20)}
