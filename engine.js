@@ -59,7 +59,16 @@ const OGT={
   if(w.location==='town'){
    if(q.complete)return [['No roll','Travel to the next settlement'],['No roll','Rest at the inn'],['No roll','Talk to '+n.patron.name+' about the journey']];
    if(q.recovered)return [['No roll','Return the relic to '+n.patron.name+' and collect the promised reward'],['No roll','Ask '+n.patron.name+' about the reward'],['No roll','Rest at the inn']];
-   return [['No roll','Ask '+n.patron.name+' why '+q.relic+' matters to them'],['Investigation','Search the market for '+q.clue+' and trace the missing relic'],['No roll','Travel to '+w.sites.wild.name+' to follow the road toward the ruins']];
+   const options = [];
+   if (!q.known) options.push(['No roll', 'Ask '+n.patron.name+' why '+q.relic+' matters to them']);
+   if (!q.foundClue) options.push(['Investigation', 'Search the market for '+q.clue+' and trace the missing relic']);
+   options.push(['No roll', 'Travel to '+w.sites.wild.name+' to follow the road toward the ruins']);
+   if (q.known) options.push(['No roll', 'Ask '+n.patron.name+' about the reward']);
+   if (q.foundClue) options.push(['No roll', 'Rest at the inn']);
+   const lastAction = w.history.at(-1)?.action;
+   const repeated = options.findIndex(([, action]) => action === lastAction);
+   if (repeated !== -1 && options.length > 1) options.push(...options.splice(repeated, 1));
+   return options;
   }
   if(w.location==='wild'){
    if(q.crossed)return [['No roll','Travel to '+w.sites.ruin.name+' and locate the missing relic'],['No roll','Return to '+w.sites.town.name+' with news of the crossing'],['No roll','Talk to '+n.guide.name+' about the guard']];
