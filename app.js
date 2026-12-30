@@ -9,7 +9,7 @@ if(s.flags.cellar&&!s.flags.scene&&!s.flags.rescued)s.flags.scene=2;
 if(!['story','character','inventory','menu'].includes(s.tab))s.tab='story';
 if(s.created){const migrated=!s.world;OGT.ensureProgress(s);if(migrated&&s.messages.length){s.messages.push({kind:'gm',text:OGT.intro(s),location:OGT.location(s),note:'Your earlier chronicle and character have been preserved.'});save()}}
 function save(){try{localStorage.setItem('ogtState',JSON.stringify(s));warning=''}catch{warning='Storage unavailable. Your adventure may not survive a reload.'}}
-function provider(){try{return localStorage.getItem('ogtProvider')==='ollama'?'ollama':'mock'}catch{return 'mock'}}
+function provider(){try{const value=localStorage.getItem('ogtProvider');return ['ollama','aipaca'].includes(value)?value:'mock'}catch{return 'mock'}}
 function autoRoll(){return s.autoRoll!==false}
 function sceneLocation(){return OGT.location(s)}
 function outcome(roll){return /Failure|Miss/.test(roll||'')?'Failure':/Success|Hit /.test(roll||'')?'Success':roll?'Resolved':'No roll'}
@@ -27,14 +27,14 @@ function go(tab){if(!s.created)return;s.tab=tab;save();render();if(tab==='story'
 async function interpretAndSend(playerText){
  const action=playerText.trim();
  if(!action||busy||pending||!s.created)return;
- if(provider()!=='ollama')return send(action);
+ if(provider()==='mock')return send(action);
  const offer=RiverboundGM.prepare(OGT,s,action);
  if(offer.request.candidates.some(candidate=>candidate.action===action))return send(action);
  const campaign=s;
  busy=true;
  render();
  const result=await RiverboundGM.plan(offer,RiverboundGM.jsonProvider(
-  request=>OGTModel.ollama.complete(request)
+  request=>OGTModel[provider()].complete(request)
  ));
  busy=false;
  if(s!==campaign)return;
@@ -59,9 +59,9 @@ async function send(action=draft,options={}){
  const reply={kind:'gm',text:result.narration,roll:result.roll||'',combat:result.combat||[],location:sceneLocation(),changes:changes(before,snapshot()),note:options.skipModel?'Local model unavailable. '+(result.note||'Offline rules used.'):result.note||''};
  s.messages.push({kind:'player',text:action,location:at,outcome:outcome(reply.roll),before:checkpoint,dice,rulesVersion:2},reply);
  const checkpoints=s.messages.filter(m=>m.before);if(checkpoints.length>100)delete checkpoints[0].before;
- draft='';busy=!options.skipModel&&provider()==='ollama';save();render();$('#latest')?.scrollIntoView({block:'end'});
+ draft='';busy=!options.skipModel&&provider()!=='mock';save();render();$('#latest')?.scrollIntoView({block:'end'});
  if(!busy)return;
- try{const recent=s.messages.slice(-8).map(({before,dice,...m})=>m);const text=await OGTModel.ollama.narrate(result,{scene:sceneLocation(),player:s.name,archetype:s.class,memory:RiverboundGM.recall(s),messages:recent});if(typeof text==='string'&&text.trim())reply.text=text;else throw Error('Empty response')}catch{reply.note='Local model unavailable; rules narration used.'}
+ try{const recent=s.messages.slice(-8).map(({before,dice,...m})=>m);const text=await OGTModel[provider()].narrate(result,{scene:sceneLocation(),player:s.name,archetype:s.class,memory:RiverboundGM.recall(s),messages:recent},partial=>{const node=$('.message.gm:last-of-type .narration')||[...document.querySelectorAll('.message.gm .narration')].at(-1);if(node)node.textContent=partial});if(typeof text==='string'&&text.trim())reply.text=text;else throw Error('Empty response')}catch{reply.note='Local model unavailable; rules narration used.'}
  finally{busy=false;if(s===campaign){save();render();if(s.tab==='story')$('#latest')?.scrollIntoView({block:'end'})}}
 }
 function toggleAuto(){s.autoRoll=!autoRoll();save();render()}
@@ -125,7 +125,7 @@ function character(){
  return '<section class="card character-summary"><span class="eyebrow">Character</span><h1>'+esc(s.name)+'</h1><p>'+esc(s.class)+' · Level '+s.stats.level+'</p><p>HP '+s.stats.hp+'/'+s.stats.maxHp+'</p><progress class="health" aria-label="Health" value="'+s.stats.hp+'" max="'+s.stats.maxHp+'"></progress><p>XP '+s.stats.xp+'/'+(s.stats.level*15)+'</p><progress aria-label="Experience" value="'+s.stats.xp+'" max="'+(s.stats.level*15)+'"></progress><p>'+ (s.gold||0)+' crowns</p><p class="label">'+esc(roles.find(r=>r[0]===s.class)?.[1]||'')+'</p></section><section class="card"><h2>Skills & practice</h2><p class="label">Checks train the skill used. Success earns 2 practice; failure earns 1. Higher bonuses require more practice.</p>'+groups+'</section><section class="card"><h2>Relationships</h2><p class="label">Your choices shape the people you meet.</p>'+contacts+'</section>'
 }
 function inventory(){return `<section class="card"><h1>Satchel</h1>${s.inventory.map(x=>`<div class="item"><span>${esc(x)}</span>${x.includes('Draught')?'<button class="use" data-use="Heal" '+(busy||!s.stats.hp?'disabled':'')+'>Drink</button>':x.includes('Letter')?'<button class="use" data-use="Read letter" '+(busy||!s.stats.hp?'disabled':'')+'>Read</button>':'<small>Carried</small>'}</div>`).join('')||'<p>Empty</p>'}</section>`}
-function menu(){return `<section class="card"><h1>Campaign</h1><p>Victories: ${s.flags.wins||0}</p><button type="button" data-auto="1" class="menu-row">Auto-roll skill checks <span>${autoRoll()?"On":"Off"}</span></button><button id="mode" class="menu-row" ${busy?'disabled':''}>Narrator <span>${provider()==='ollama'?'Local Ollama':'Offline rules'}</span></button><p class="label">Procedural offline rules generate a seeded world with persistent choices. They interpret common actions, but are not a language model. Ollama requires a running local service.</p><button id="reset" class="menu-row" ${busy?'disabled':''}>Reset campaign</button></section>`}
+function menu(){return `<section class="card"><h1>Campaign</h1><p>Victories: ${s.flags.wins||0}</p><button type="button" data-auto="1" class="menu-row">Auto-roll skill checks <span>${autoRoll()?"On":"Off"}</span></button><button id="mode" class="menu-row" ${busy?'disabled':''}>Narrator <span>${({ollama:'Local Ollama',aipaca:'Local AIPaca',mock:'Offline rules'})[provider()]}</span></button><p class="label">Procedural offline rules generate a seeded world with persistent choices. They interpret common actions, but are not a language model. Local narrators require a running service.</p>${provider()==='aipaca'?'<button id="check-aipaca" class="menu-row">Test AIPaca connection</button>':''}<button id="reset" class="menu-row" ${busy?'disabled':''}>Reset campaign</button></section>`}
 function render(){$('#view').innerHTML=(!s.created?setup():({story,character,inventory,menu}[s.tab]||story)())+(warning?`<p role="alert">${esc(warning)}</p>`:'');document.querySelectorAll('.tabs button').forEach(b=>{b.classList.toggle('active',b.dataset.tab===s.tab);b.disabled=!s.created});$('#profile').disabled=!s.created;$('#menu').disabled=!s.created;}
 document.addEventListener('click',event=>{if(!event.target.closest('.round-menu'))document.querySelectorAll('.round-menu[open]').forEach(x=>x.open=false);
  const b=event.target.closest('button');if(!b||b.disabled)return;
@@ -135,7 +135,7 @@ document.addEventListener('click',event=>{if(!event.target.closest('.round-menu'
  if(b.id==='cancel-edit'){editing=null;render();return}
  if(b.dataset.regen!==undefined){const i=Number(b.dataset.regen);rewind(i,s.messages[i]?.text,true);return}
  if(b.dataset.editAction!==undefined||b.dataset.editNarration!==undefined){editing={type:b.dataset.editAction!==undefined?'action':'narration',index:Number(b.dataset.editAction??b.dataset.editNarration)};render();$('#edit-text')?.focus();return}
- if(b.dataset.tab)go(b.dataset.tab);else if(b.id==='profile')go('character');else if(b.id==='menu')go('menu');else if(b.dataset.action)send(b.dataset.action);else if(b.dataset.use){s.tab='story';send(b.dataset.use)}else if(b.id==='mode'){try{localStorage.setItem('ogtProvider',provider()==='ollama'?'mock':'ollama');render()}catch{warning='Cannot save narrator setting';render()}}else if(b.id==='reset'&&confirm('Reset campaign? This deletes your current adventure.')){s=structuredClone(blank);draft='';pending=null;editing=null;save();render();window.scrollTo(0,0)}});
+ if(b.dataset.tab)go(b.dataset.tab);else if(b.id==='profile')go('character');else if(b.id==='menu')go('menu');else if(b.dataset.action)send(b.dataset.action);else if(b.dataset.use){s.tab='story';send(b.dataset.use)}else if(b.id==='mode'){try{localStorage.setItem('ogtProvider',({mock:'aipaca',aipaca:'ollama',ollama:'mock'})[provider()]);render()}catch{warning='Cannot save narrator setting';render()}}else if(b.id==='check-aipaca'){b.disabled=true;b.textContent='Connecting…';OGTModel.aipaca.check().then(id=>{b.textContent='Connected: '+id},()=>{b.textContent='Could not connect. Check AIPaca and browser local network permission.'}).finally(()=>{b.disabled=false})}else if(b.id==='reset'&&confirm('Reset campaign? This deletes your current adventure.')){s=structuredClone(blank);draft='';pending=null;editing=null;save();render();window.scrollTo(0,0)}});
 document.addEventListener('input',event=>{if(event.target.id==='action')draft=event.target.value});
 document.addEventListener('submit',event=>{if(event.target.id==='edit-form'){event.preventDefault();if(!editing)return;const value=$('#edit-text').value.trim();if(!value)return;const {type,index}=editing;if(type==='action')rewind(index,value);else{s.messages[index].text=value;editing=null;save();render()}return}if(event.target.id==='setup-form'){event.preventDefault();if(warning.startsWith('Save could not')&&!confirm('Replace the unreadable save?'))return;const data=new FormData(event.target);s={...OGT.createCampaign({name:String($('#name').value),class:String(data.get('role'))}),created:true,tab:'story',messages:[]};save();render();window.scrollTo(0,0)}else if(event.target.id==='action-form'){event.preventDefault();interpretAndSend($('#action').value)}});
 render();if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(reg=>reg.update()).catch(()=>{});
