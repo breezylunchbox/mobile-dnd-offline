@@ -31,6 +31,32 @@ function generateWorld(seed,chapter=0,prior=null){
 function describe(w){const p=w.sites[w.location],q=w.quest,n=w.npcs;const loc=w.location;
  return p.detail+' '+w.weather+'\n\n'+(loc==='town'?(q.complete?'The market has reopened. A new road awaits you.':q.recovered?n.patron.name+' waits beside the well, searching your face.':n.patron.name+', a '+n.patron.role+', watches the road. “I need someone to find '+q.relic+' before the waters rise.”'):loc==='wild'?(q.crossed?'The way to '+w.sites.ruin.name+' lies open.':n.guide.name+' stands near '+p.hazard+'. Beyond it, the old road leads to '+w.sites.ruin.name+'.'):q.recovered?'The chamber is empty except for the traces of your passage.':q.cleared?'A recess in the wall contains '+q.relic+'.':'A '+q.enemy.toLowerCase()+' guards a recess in the far wall.');}
 const opening='Your road begins in the river country.';
+// Only record events the rules establish this NPC witnessed or disclosed.
+function rememberNPC(world, id, fact, turn) {
+ world.npcMemory ??= {};
+ (world.npcMemory[id] ??= {})[fact] = turn;
+}
+function npcFollowUp(state, id) {
+ const world = state.world;
+ const npc = world.npcs[id];
+ const facts = world.npcMemory?.[id];
+ const trust = state.relationships?.[id]?.score ?? 0;
+ if (!npc || !facts) return null;
+ if (id === 'patron' && !world.quest.recovered && !world.quest.complete &&
+     facts.sawClue && facts.sharedMotive && !facts.discussedClue && trust >= 1) {
+  return {kind:'patronClue', text:'Ask '+npc.name+' how the clue bears on '+npc.motive};
+ }
+ if (id === 'guide' && !world.quest.crossed && facts.sawFailedCrossing) {
+  return {kind:'guideCrossing', text:trust < 0
+   ? 'Ask '+npc.name+' for directions and promise to heed the safety warnings'
+   : 'Ask '+npc.name+' to show you where your crossing went wrong'};
+ }
+ if (id === 'guide' && world.quest.crossed && facts.guidedCrossing &&
+     !facts.sharedWarning && trust >= 1 && !world.quest.recovered) {
+  return {kind:'guideWarning', text:'Ask '+npc.name+' what to watch for near the guard before pressing on'};
+ }
+ return null;
+}
 const OGT={
  skillGroups:SKILL_GROUPS,classSkills:CLASS_SKILLS,contacts:CONTACTS,
  generateWorld,
@@ -63,7 +89,9 @@ const OGT={
    if (!q.known) options.push(['No roll', 'Ask '+n.patron.name+' why '+q.relic+' matters to them']);
    if (!q.foundClue) options.push(['Investigation', 'Search the market for '+q.clue+' and trace the missing relic']);
    options.push(['No roll', 'Travel to '+w.sites.wild.name+' to follow the road toward the ruins']);
-   if (q.known) options.push(['No roll', 'Ask '+n.patron.name+' about the reward']);
+   const followUp = npcFollowUp(s, 'patron');
+   if (followUp) options.unshift(['No roll', followUp.text]);
+   else if (q.known) options.push(['No roll', 'Ask '+n.patron.name+' about the reward']);
    if (q.foundClue) options.push(['No roll', 'Rest at the inn']);
    const lastAction = w.history.at(-1)?.action;
    const repeated = options.findIndex(([, action]) => action === lastAction);
@@ -76,11 +104,20 @@ const OGT={
    const saferRoute = remembersClue
     ? 'Find a safer route around '+w.sites.wild.hazard+' using '+q.clue
     : 'Find a safer route around '+w.sites.wild.hazard;
-   if(q.crossed)return [['No roll','Travel to '+w.sites.ruin.name+' and locate the missing relic'],['No roll','Return to '+w.sites.town.name+' with news of the crossing'],['No roll','Talk to '+n.guide.name+' about the guard']];
+   const followUp = npcFollowUp(s, 'guide');
+   if(q.crossed) {
+    const onward = ['No roll','Travel to '+w.sites.ruin.name+' and locate the missing relic'];
+    const back = ['No roll','Return to '+w.sites.town.name+' with news of the crossing'];
+    return followUp
+     ? [['No roll',followUp.text],onward,back]
+     : [onward,back,['No roll','Talk to '+n.guide.name+' about the guard']];
+   }
    const cross = ['Athletics','Cross '+w.sites.wild.hazard+' to reach the road leading onward'];
    const investigate = ['Investigation',saferRoute];
    const routes = remembersClue ? [investigate, cross] : [cross, investigate];
-   return [...routes,['No roll','Ask '+n.guide.name+' to show you a safe passage'],['No roll','Return to '+w.sites.town.name]];
+   const guide = ['No roll',followUp?.text ?? 'Ask '+n.guide.name+' to show you a safe passage'];
+   if (followUp) return [guide,...routes,['No roll','Return to '+w.sites.town.name]];
+   return [...routes,guide,['No roll','Return to '+w.sites.town.name]];
   }
   return q.recovered?[['No roll','Return to '+w.sites.wild.name+' with the recovered relic'],['No roll','Search the chamber for signs of the guard’s purpose'],['No roll','Rest in the chamber']]:q.cleared?[['No roll','Take the relic from its recess and prepare to bring it home'],['No roll','Search the chamber for traces of the previous owner'],['No roll','Return to '+w.sites.wild.name]]:[['Melee','Attack the '+q.enemy+' to clear the way to the relic'],['Stealth','Sneak past the guard and reach the recess unseen'],['Persuasion','Negotiate with the guard for permission to reclaim the relic'],['No roll','Return to '+w.sites.wild.name]];
  },
@@ -129,6 +166,23 @@ const OGT={
    combat.push({attacker:e.name,target:s.name,method:e.disarmed?'Unarmed counterstrike':'Counterstrike',roll:counter,total:counter,threshold:defense,hit:enemyHit,damage:loss,damageRoll:enemyHit?enemyDamage:null,damageSides:enemySides,damageModifier:1});p.hp-=loss;if(!p.hp)s.enemy=null;
    return say(beat+' '+(loss?'The counterstroke leaves you gasping.':'You keep clear of the answering strike.')+'\n\n'+(p.hp?e.name+(e.disarmed?' is now unarmed and vulnerable.':' remains between you and the relic.'):'Your knees buckle as the chamber fades.'),log+' • −'+loss+' HP',{combat})
   }
+  const localNPC = w.location === 'town' ? 'patron' : w.location === 'wild' ? 'guide' : null;
+  const followUp = localNPC && npcFollowUp(s, localNPC);
+  if (followUp?.text.toLowerCase() === a) {
+   if (followUp.kind === 'patronClue') {
+    rememberNPC(w, 'patron', 'discussedClue', s.turn);
+    contact('patron', 1, 'You took their reason for recovering the relic seriously.');
+    return say(n.patron.name+' studies '+q.clue+' again. “You remembered why I need the relic. It concerns '+n.patron.motive+'. Take what you found to '+n.guide.name+' on the road. The guide can help you follow that trail without losing your footing.”');
+   }
+   if (followUp.kind === 'guideWarning') {
+    rememberNPC(w, 'guide', 'sharedWarning', s.turn);
+    return say(n.guide.name+' lowers their voice. “The guard distrusts strangers. If you speak, stay in sight and tell them what you came for. If you keep out of sight, wait until their attention turns away from the recess.”');
+   }
+   rememberNPC(w, 'guide', 'guidedCrossing', s.turn);
+   q.crossed = true;
+   contact('guide', 1, 'You paused to listen after the guide saw your crossing falter.');
+   return say(n.guide.name+' points out where your footing gave way at '+w.sites.wild.hazard+'. “I saw you slip. Try the firmer ground beside it, and take your time. I want you across in one piece.” You follow the directions to firm ground.');
+  }
   if(/\b(rest|sleep|camp)\b/.test(a)){if(w.location==='ruin'&&!q.cleared)return say('The guard is too close to rest safely.');p.hp=p.maxHp;return say('You settle somewhere sheltered. By the time you rise, the tension has gone from your limbs.','HP restored')}
   if(q.complete&&/next|new settlement|continue|journey/.test(a)&&w.location==='town'){
    const old=w.sites.town.name,chapter=w.chapter+1;for(const id of Object.keys(w.npcs)){if(s.relationships[id]){let key=w.npcs[id].name+' ('+old+')';s.relationships[key]=s.relationships[id];delete s.relationships[id]}}
@@ -144,13 +198,16 @@ const OGT={
   const search=/\b(search|inspect|look|listen|examine|investigate|read|study|observe|check|find)\b/.test(a);
   if(w.location==='town'){
    if(talk){const seen=w.topics.patron||0;w.topics.patron=seen+1;q.known=true;if(!seen)contact('patron',1,'You agreed to hear the request.');
-    const topic=/reward|pay|money|crowns/.test(a)?'“Twelve crowns on its return. I can give you no more.”':/why|motive|family|reason/.test(a)?'“It concerns '+n.patron.motive+'. I would rather not explain it in the square.”':/clue|where|road|route|relic/.test(a)?'“Look for '+q.clue+' along '+w.sites.wild.name+'. '+n.guide.name+' knows the crossing.”':seen?'“The road has not grown safer since we last spoke. What else do you need to know?”':'“I entrusted '+q.relic+' to a traveler. It never reached me. Try '+w.sites.ruin.name+'.”';
+    const asksReward = /reward|pay|money|crowns/.test(a);
+    const asksMotive = /why|motive|family|reason/.test(a);
+    if (!asksReward && asksMotive) rememberNPC(w, 'patron', 'sharedMotive', s.turn);
+    const topic=asksReward?'“Twelve crowns on its return. I can give you no more.”':asksMotive?'“It concerns '+n.patron.motive+'. I would rather not explain it in the square.”':/clue|where|road|route|relic/.test(a)?'“Look for '+q.clue+' along '+w.sites.wild.name+'. '+n.guide.name+' knows the crossing.”':seen?'“The road has not grown safer since we last spoke. What else do you need to know?”':'“I entrusted '+q.relic+' to a traveler. It never reached me. Try '+w.sites.ruin.name+'.”';
     return say(n.patron.name+' '+vary(['sets aside a bundle of cord.','draws a careful breath.','glances toward the road.'])+' '+topic+'\n\n'+(q.recovered?'The relic weighs against your pack.':w.sites.wild.name+' lies beyond the last houses.'))}
-   if(search)return check('Investigation',11,()=>{q.foundClue=true;return 'Between the market stalls you uncover '+q.clue+'. It points toward '+w.sites.ruin.name+'. '+n.patron.name+' recognizes the mark.'},()=> 'You find only the ordinary clutter of the market. '+n.patron.name+' suggests asking '+n.guide.name+' on the road.');
+   if(search)return check('Investigation',11,()=>{q.foundClue=true;rememberNPC(w, 'patron', 'sawClue', s.turn);return 'Between the market stalls you uncover '+q.clue+'. It points toward '+w.sites.ruin.name+'. '+n.patron.name+' recognizes the mark.'},()=> 'You find only the ordinary clutter of the market. '+n.patron.name+' suggests asking '+n.guide.name+' on the road.');
   }
   if(w.location==='wild'){
-   if(talk){w.topics.guide=(w.topics.guide||0)+1;if(!q.crossed){q.crossed=true;contact('guide',1,'You accepted a safer route.');return say(n.guide.name+' studies '+w.sites.wild.hazard+'. “There’s a way round it if you know where to put your feet.”\n\nFollowing the guide’s directions, you reach firm ground. '+w.sites.ruin.name+' lies ahead.')}return say(n.guide.name+' nods toward '+w.sites.ruin.name+'. “Be careful. The guard there does not trust strangers.”')}
-   if(search||/\b(cross|climb|jump|swim|sneak|bridge|rope|pull)\b/.test(a)){const skill=search?'Investigation':/sneak/.test(a)?'Stealth':'Athletics';return check(skill,q.foundClue?10:13,()=>{q.crossed=true;return 'You make your way beyond '+w.sites.wild.hazard+'. At the far side, '+w.sites.ruin.name+' rises out of the mist.'},()=> 'Your attempt falters at '+w.sites.wild.hazard+'. You step back before losing your footing. '+n.guide.name+' gestures toward another route.')}
+   if(talk){w.topics.guide=(w.topics.guide||0)+1;if(!q.crossed){q.crossed=true;rememberNPC(w, 'guide', 'guidedCrossing', s.turn);contact('guide',1,'You accepted a safer route.');return say(n.guide.name+' studies '+w.sites.wild.hazard+'. “There’s a way round it if you know where to put your feet.”\n\nFollowing the guide’s directions, you reach firm ground. '+w.sites.ruin.name+' lies ahead.')}return say(n.guide.name+' nods toward '+w.sites.ruin.name+'. “Be careful. The guard there does not trust strangers.”')}
+   if(search||/\b(cross|climb|jump|swim|sneak|bridge|rope|pull)\b/.test(a)){const skill=search?'Investigation':/sneak/.test(a)?'Stealth':'Athletics';return check(skill,q.foundClue?10:13,()=>{q.crossed=true;return 'You make your way beyond '+w.sites.wild.hazard+'. At the far side, '+w.sites.ruin.name+' rises out of the mist.'},()=>{rememberNPC(w, 'guide', 'sawFailedCrossing', s.turn);return 'Your attempt falters at '+w.sites.wild.hazard+'. You step back before losing your footing. '+n.guide.name+' gestures toward another route.'})}
   }
   if(w.location==='ruin'){
    if(q.cleared&&!q.recovered&&/\b(take|grab|collect|recover|pick|relic|search)\b/.test(a)){q.recovered=true;s.inventory.push(q.relic);gainXP(5);return say('You lift '+q.relic+' from its recess. Beneath it the dust bears a perfectly clean outline.\n\nThe way home runs through '+w.sites.wild.name+'.','Item acquired')}
