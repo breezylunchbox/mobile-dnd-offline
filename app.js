@@ -2,11 +2,12 @@ const blank={tab:'story',created:false,name:'',class:'',messages:[],turn:0,stats
 const $=q=>document.querySelector(q);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let warning='',busy=false,draft='',pending=null,editing=null;
+let memorySource = 'campaign', memoryQuery = '';
 function load(){try{const raw=localStorage.getItem('ogtState');return raw?JSON.parse(raw):null}catch{warning='Save could not be read. It has not been overwritten.';return null}}
 const saved=load();
 let s=saved&&typeof saved==='object'?{...structuredClone(blank),...saved,stats:{...blank.stats,...saved.stats,hp:saved.stats?.hp??saved.stats?.HP??36,maxHp:saved.stats?.maxHp??saved.stats?.maxHP??36},flags:{...saved.flags},messages:Array.isArray(saved.messages)?saved.messages:[],inventory:Array.isArray(saved.inventory)?saved.inventory:[]}:structuredClone(blank);
 if(s.flags.cellar&&!s.flags.scene&&!s.flags.rescued)s.flags.scene=2;
-if(!['story','character','inventory','menu'].includes(s.tab))s.tab='story';
+if(!['story','character','inventory','menu','memories'].includes(s.tab))s.tab='story';
 if(s.created){const migrated=!s.world;OGT.ensureProgress(s);if(migrated&&s.messages.length){s.messages.push({kind:'gm',text:OGT.intro(s),location:OGT.location(s),note:'Your earlier chronicle and character have been preserved.'});save()}}
 function save(){try{localStorage.setItem('ogtState',JSON.stringify(s));warning=''}catch{warning='Storage unavailable. Your adventure may not survive a reload.'}}
 function provider(){try{const value=localStorage.getItem('ogtProvider');return ['ollama','aipaca'].includes(value)?value:'mock'}catch{return 'mock'}}
@@ -56,13 +57,14 @@ async function send(action=draft,options={}){
  const die=(sides=20)=>{const d=Math.max(1,Math.min(sides,options.dice?.[dice.length]??(1+Math.floor(Math.random()*sides))));dice.push(d);return d};
  const result=OGT.resolve(s,action,die);
  RiverboundGM.remember(checkpoint,s);
+ const memory = recordRoundMemory(checkpoint, s, action, result.narration);
  const reply={kind:'gm',text:result.narration,roll:result.roll||'',combat:result.combat||[],location:sceneLocation(),changes:changes(before,snapshot()),note:options.skipModel?'Local model unavailable. '+(result.note||'Offline rules used.'):result.note||''};
- s.messages.push({kind:'player',text:action,location:at,outcome:outcome(reply.roll),before:checkpoint,dice,rulesVersion:2},reply);
+ s.messages.push({kind:'player',text:action,location:at,outcome:outcome(reply.roll),before:checkpoint,dice,rulesVersion:2,memory},reply);
  const checkpoints=s.messages.filter(m=>m.before);if(checkpoints.length>100)delete checkpoints[0].before;
  draft='';busy=!options.skipModel&&provider()!=='mock';save();render();$('#latest')?.scrollIntoView({block:'end'});
  if(!busy)return;
  let streamedNarration = '';
- try{const recent=s.messages.slice(-8).map(({before,dice,...m})=>m);const text=await OGTModel[provider()].narrate(result,{scene:sceneLocation(),player:s.name,archetype:s.class,character:s.identity,memory:RiverboundGM.recall(s),messages:recent},partial=>{streamedNarration = partial; const node=$('.message.gm:last-of-type .narration')||[...document.querySelectorAll('.message.gm .narration')].at(-1);if(node)node.textContent=partial});if(typeof text==='string'&&text.trim())reply.text=text;else throw Error('Empty response')}catch {
+ try{const recent=s.messages.slice(-8).map(({before,dice,memory,...m})=>m);const text=await OGTModel[provider()].narrate(result,{scene:sceneLocation(),player:s.name,archetype:s.class,character:s.identity,memory:RiverboundGM.recall(s),messages:recent},partial=>{streamedNarration = partial; const node=$('.message.gm:last-of-type .narration')||[...document.querySelectorAll('.message.gm .narration')].at(-1);if(node)node.textContent=partial});if(typeof text==='string'&&text.trim())reply.text=text;else throw Error('Empty response')}catch {
   if (streamedNarration.trim()) {
    reply.text = streamedNarration;
    reply.note = 'Local narration was interrupted.';
@@ -152,8 +154,86 @@ function character(){
  return '<section class="card character-summary"><span class="eyebrow">Character</span><h1>'+esc(s.name)+'</h1><p>'+esc(s.class)+' · Level '+s.stats.level+'</p>'+Object.entries({Ancestry:s.identity?.heritage,'Custom class':s.identity?.customClass,Appearance:s.identity?.appearance,Backstory:s.identity?.backstory}).filter(([,value])=>value).map(([label,value])=>'<p><b>'+label+'</b> '+esc(value)+'</p>').join('')+'<p>HP '+s.stats.hp+'/'+s.stats.maxHp+'</p><progress class="health" aria-label="Health" value="'+s.stats.hp+'" max="'+s.stats.maxHp+'"></progress><p>XP '+s.stats.xp+'/'+(s.stats.level*15)+'</p><progress aria-label="Experience" value="'+s.stats.xp+'" max="'+(s.stats.level*15)+'"></progress><p>'+ (s.gold||0)+' crowns</p><p class="label">'+esc(roles.find(r=>r[0]===s.class)?.[1]||'')+'</p></section><section class="card"><h2>Skills & practice</h2><p class="label">Checks train the skill used. Success earns 2 practice; failure earns 1. Higher bonuses require more practice.</p>'+groups+'</section><section class="card"><h2>Relationships</h2><p class="label">Your choices shape the people you meet.</p>'+contacts+'</section>'
 }
 function inventory(){return `<section class="card"><h1>Satchel</h1>${s.inventory.map(x=>`<div class="item"><span>${esc(x)}</span>${x.includes('Draught')?'<button class="use" data-use="Heal" '+(busy||!s.stats.hp?'disabled':'')+'>Drink</button>':x.includes('Letter')?'<button class="use" data-use="Read letter" '+(busy||!s.stats.hp?'disabled':'')+'>Read</button>':'<small>Carried</small>'}</div>`).join('')||'<p>Empty</p>'}</section>`}
-function menu(){return `<section class="card"><h1>Campaign</h1><p>Victories: ${s.flags.wins||0}</p><button type="button" data-auto="1" class="menu-row">Auto-roll skill checks <span>${autoRoll()?"On":"Off"}</span></button><button id="mode" class="menu-row" ${busy?'disabled':''}>Narrator <span>${({ollama:'Local Ollama',aipaca:'Local AIPaca',mock:'Offline rules'})[provider()]}</span></button><p class="label">Procedural offline rules generate a seeded world with persistent choices. They interpret common actions, but are not a language model. Local narrators require a running service.</p>${provider()==='aipaca'?'<button id="check-aipaca" class="menu-row">Test AIPaca connection</button>':''}<button id="reset" class="menu-row" ${busy?'disabled':''}>Reset campaign</button></section>`}
-function render(){$('#view').innerHTML=(!s.created?setup():({story,character,inventory,menu}[s.tab]||story)())+(warning?`<p role="alert">${esc(warning)}</p>`:'');document.querySelectorAll('.tabs button').forEach(b=>{b.classList.toggle('active',b.dataset.tab===s.tab);b.disabled=!s.created});$('#profile').disabled=!s.created;$('#menu').disabled=!s.created;}
+function roundContacts(world, action, narration) {
+ const text = (action + ' ' + narration).toLowerCase();
+ return Object.entries(world?.npcs || {}).filter(([, npc]) =>
+  typeof npc?.name === 'string' && npc.name && text.includes(npc.name.toLowerCase()));
+}
+
+function recordRoundMemory(before, after, action, narration) {
+ const summary = String(narration || '').slice(0, 900);
+ const contacts = new Map(roundContacts(before.world, action, summary));
+ for (const [id, npc] of Object.entries(before.world?.npcs || {})) {
+  if (after.world.chapter === before.world.chapter &&
+      before.relationships?.[id]?.score !== after.relationships?.[id]?.score) contacts.set(id, npc);
+ }
+ return {
+  round: after.turn,
+  summary,
+  contacts: Array.from(contacts, ([id, npc]) => ({
+   source: before.world.chapter + ':' + id,
+   name: npc.name,
+   note: after.world.chapter === before.world.chapter &&
+    before.relationships?.[id]?.score !== after.relationships?.[id]?.score
+     ? after.relationships?.[id]?.note : undefined
+  }))
+ };
+}
+
+function memoryEntries(state) {
+ const entries = [];
+ let round = 0;
+ state.messages.forEach((message, index) => {
+  const response = state.messages[index + 1];
+  if (message?.kind !== 'player' || response?.kind !== 'gm') return;
+  round = message.memory?.round ?? (Number.isInteger(message.before?.turn) ? message.before.turn + 1 : round + 1);
+  const world = message.before?.world ?? state.world;
+  const summary = message.memory?.summary ?? String(response.text || '').slice(0, 900);
+  const contacts = message.memory?.contacts ?? roundContacts(world, message.text, summary).map(([id, npc]) =>
+   ({source: world.chapter + ':' + id, name: npc.name}));
+  const common = {round, action: message.text, location: response.location || message.location, summary};
+  entries.push({...common, source: 'campaign'});
+  for (const {source, name, note} of contacts) entries.push({...common, source, name, note});
+ });
+ return entries.reverse();
+}
+
+function memoryResults(entries, source, query) {
+ const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+ const matches = entries.filter(entry => {
+  if (source === 'npc' ? !entry.name : entry.source !== source) return false;
+  const text = ['Round ' + entry.round, entry.name, entry.location, entry.action, entry.summary, entry.note]
+   .join(' ').toLowerCase();
+  return terms.every(term => text.includes(term));
+ });
+ if (!matches.length) return '<p>No memories found.</p>';
+ return matches.map(entry => `<article class="message gm"><p class="label">Round ${esc(entry.round)}${entry.name ? ' · ' + esc(entry.name) : ''}${entry.location ? ' · ' + esc(entry.location) : ''}</p><p><strong>${esc(entry.action)}</strong></p><p>${esc(entry.summary)}</p>${entry.note ? '<p class="label">' + esc(entry.note) + '</p>' : ''}</article>`).join('');
+}
+
+function memories() {
+ const entries = memoryEntries(s);
+ const contacts = new Map(entries.filter(entry => entry.name).map(entry => [entry.source, entry.name]));
+ const sources = [['campaign', 'Campaign'], ['npc', 'All NPCs'], ...contacts];
+ return `<section class="card"><button type="button" data-tab="menu">Back to Campaign</button>
+ <h1>Memories</h1>
+ <label for="memory-source">Memory source</label>
+ <select id="memory-source">${sources.map(([id, name]) => `<option value="${esc(id)}"${id === memorySource ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select>
+ <label for="memory-search">Search memories</label>
+ <input id="memory-search" type="search" value="${esc(memoryQuery)}">
+ <div id="memory-results">${memoryResults(entries, memorySource, memoryQuery)}</div></section>`;
+}
+
+function refreshMemoryResults() {
+ $('#memory-results').innerHTML = memoryResults(memoryEntries(s), memorySource, memoryQuery);
+}
+document.addEventListener('change', event => {
+ if (event.target.id !== 'memory-source') return;
+ memorySource = event.target.value;
+ refreshMemoryResults();
+});
+
+function menu(){return `<section class="card"><h1>Campaign</h1><button type="button" data-tab="memories" class="menu-row">Memories</button><p>Victories: ${s.flags.wins||0}</p><button type="button" data-auto="1" class="menu-row">Auto-roll skill checks <span>${autoRoll()?"On":"Off"}</span></button><button id="mode" class="menu-row" ${busy?'disabled':''}>Narrator <span>${({ollama:'Local Ollama',aipaca:'Local AIPaca',mock:'Offline rules'})[provider()]}</span></button><p class="label">Procedural offline rules generate a seeded world with persistent choices. They interpret common actions, but are not a language model. Local narrators require a running service.</p>${provider()==='aipaca'?'<button id="check-aipaca" class="menu-row">Test AIPaca connection</button>':''}<button id="reset" class="menu-row" ${busy?'disabled':''}>Reset campaign</button></section>`}
+function render(){$('#view').innerHTML=(!s.created?setup():({story,character,inventory,menu,memories}[s.tab]||story)())+(warning?`<p role="alert">${esc(warning)}</p>`:'');document.querySelectorAll('.tabs button').forEach(b=>{b.classList.toggle('active',b.dataset.tab===(s.tab==='memories'?'menu':s.tab));b.disabled=!s.created});$('#profile').disabled=!s.created;$('#menu').disabled=!s.created;}
 document.addEventListener('click',event=>{if(!event.target.closest('.round-menu'))document.querySelectorAll('.round-menu[open]').forEach(x=>x.open=false);
  const b=event.target.closest('button');if(!b||b.disabled)return;
  if(b.dataset.auto){toggleAuto();return}
@@ -162,10 +242,14 @@ document.addEventListener('click',event=>{if(!event.target.closest('.round-menu'
  if(b.id==='cancel-edit'){editing=null;render();return}
  if(b.dataset.regen!==undefined){const i=Number(b.dataset.regen);rewind(i,s.messages[i]?.text,true);return}
  if(b.dataset.editAction!==undefined||b.dataset.editNarration!==undefined){editing={type:b.dataset.editAction!==undefined?'action':'narration',index:Number(b.dataset.editAction??b.dataset.editNarration)};render();$('#edit-text')?.focus();return}
- if(b.dataset.tab)go(b.dataset.tab);else if(b.id==='profile')go('character');else if(b.id==='menu')go('menu');else if(b.dataset.action)send(b.dataset.action);else if(b.dataset.use){s.tab='story';send(b.dataset.use)}else if(b.id==='mode'){try{localStorage.setItem('ogtProvider',({mock:'aipaca',aipaca:'ollama',ollama:'mock'})[provider()]);render()}catch{warning='Cannot save narrator setting';render()}}else if(b.id==='check-aipaca'){b.disabled=true;b.textContent='Connecting…';OGTModel.aipaca.check().then(id=>{b.textContent='Connected: '+id},()=>{b.textContent='Could not connect. Check AIPaca and browser local network permission.'}).finally(()=>{b.disabled=false})}else if(b.id==='reset'&&confirm('Reset campaign? This deletes your current adventure.')){s=structuredClone(blank);draft='';pending=null;editing=null;save();render();window.scrollTo(0,0)}});
-document.addEventListener('input',event=>{if(event.target.id==='action')draft=event.target.value});
-document.addEventListener('input',event=>{
- if(event.target.id==='custom-class')$('#class-match').textContent='Suggested: '+matchClass(event.target.value);
+ if(b.dataset.tab)go(b.dataset.tab);else if(b.id==='profile')go('character');else if(b.id==='menu')go('menu');else if(b.dataset.action)send(b.dataset.action);else if(b.dataset.use){s.tab='story';send(b.dataset.use)}else if(b.id==='mode'){try{localStorage.setItem('ogtProvider',({mock:'aipaca',aipaca:'ollama',ollama:'mock'})[provider()]);render()}catch{warning='Cannot save narrator setting';render()}}else if(b.id==='check-aipaca'){b.disabled=true;b.textContent='Connecting…';OGTModel.aipaca.check().then(id=>{b.textContent='Connected: '+id},()=>{b.textContent='Could not connect. Check AIPaca and browser local network permission.'}).finally(()=>{b.disabled=false})}else if(b.id==='reset'&&confirm('Reset campaign? This deletes your current adventure.')){s=structuredClone(blank);draft='';pending=null;editing=null;memorySource='campaign';memoryQuery='';save();render();window.scrollTo(0,0)}});
+document.addEventListener('input', event => {
+ if (event.target.id === 'action') draft = event.target.value;
+ if (event.target.id === 'custom-class') $('#class-match').textContent = 'Suggested: '+matchClass(event.target.value);
+ if (event.target.id === 'memory-search') {
+  memoryQuery = event.target.value;
+  refreshMemoryResults();
+ }
 });
 document.addEventListener('submit',event=>{if(event.target.id==='edit-form'){event.preventDefault();if(!editing)return;const value=$('#edit-text').value.trim();if(!value)return;const {type,index}=editing;if(type==='action')rewind(index,value);else{s.messages[index].text=value;editing=null;save();render()}return}if(event.target.id==='setup-form'){event.preventDefault();if(warning.startsWith('Save could not')&&!confirm('Replace the unreadable save?'))return;const data=new FormData(event.target);const identity=Object.fromEntries(['heritage','appearance','backstory','customClass'].map(key=>[key,String(data.get(key)||'').trim()]));identity.ancestryType=matchAncestry(identity.heritage);const role=String(data.get('role'));s={...OGT.createCampaign({name:String($('#name').value),class:role==='auto'?matchClass(identity.customClass):role}),identity,created:true,tab:'story',messages:[]};save();render();window.scrollTo(0,0)}else if(event.target.id==='action-form'){event.preventDefault();interpretAndSend($('#action').value)}});
 render();if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(reg=>reg.update()).catch(()=>{});

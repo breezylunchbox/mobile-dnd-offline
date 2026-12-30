@@ -71,8 +71,16 @@ const OGT={
    return options;
   }
   if(w.location==='wild'){
+   const remembersClue = q.foundClue && (s.campaignMemory || []).some(event =>
+    event?.chapter === w.chapter && event.facts?.includes('foundClue'));
+   const saferRoute = remembersClue
+    ? 'Find a safer route around '+w.sites.wild.hazard+' using '+q.clue
+    : 'Find a safer route around '+w.sites.wild.hazard;
    if(q.crossed)return [['No roll','Travel to '+w.sites.ruin.name+' and locate the missing relic'],['No roll','Return to '+w.sites.town.name+' with news of the crossing'],['No roll','Talk to '+n.guide.name+' about the guard']];
-   return [['Athletics','Cross '+w.sites.wild.hazard+' to reach the road leading onward'],['Investigation','Find a safer route around '+w.sites.wild.hazard],['No roll','Ask '+n.guide.name+' to show you a safe passage'],['No roll','Return to '+w.sites.town.name]];
+   const cross = ['Athletics','Cross '+w.sites.wild.hazard+' to reach the road leading onward'];
+   const investigate = ['Investigation',saferRoute];
+   const routes = remembersClue ? [investigate, cross] : [cross, investigate];
+   return [...routes,['No roll','Ask '+n.guide.name+' to show you a safe passage'],['No roll','Return to '+w.sites.town.name]];
   }
   return q.recovered?[['No roll','Return to '+w.sites.wild.name+' with the recovered relic'],['No roll','Search the chamber for signs of the guard’s purpose'],['No roll','Rest in the chamber']]:q.cleared?[['No roll','Take the relic from its recess and prepare to bring it home'],['No roll','Search the chamber for traces of the previous owner'],['No roll','Return to '+w.sites.wild.name]]:[['Melee','Attack the '+q.enemy+' to clear the way to the relic'],['Stealth','Sneak past the guard and reach the recess unseen'],['Persuasion','Negotiate with the guard for permission to reclaim the relic'],['No roll','Return to '+w.sites.wild.name]];
  },

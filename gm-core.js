@@ -121,6 +121,7 @@ function createRiverboundGM() {
     const world = after.world;
     if (!previous || !world) return;
     const milestones = [];
+    const facts = [];
     if (previous.chapter !== world.chapter) {
       milestones.push("Arrived in " + world.sites[world.location].name);
     } else {
@@ -132,7 +133,10 @@ function createRiverboundGM() {
         complete: "Returned " + world.quest.relic + " to " + world.npcs.patron.name
       };
       for (const [key, text] of Object.entries(questBeats)) {
-        if (world.quest[key] && !previous.quest[key]) milestones.push(text);
+        if (world.quest[key] && !previous.quest[key]) {
+          milestones.push(text);
+          facts.push(key);
+        }
       }
       for (const [id, relationship] of Object.entries(after.relationships || {})) {
         if (world.npcs[id] && relationship.score !== before.relationships?.[id]?.score) {
@@ -145,6 +149,7 @@ function createRiverboundGM() {
     after.campaignMemory = [...memory, {
       turn: after.turn,
       chapter: world.chapter,
+      facts,
       location: world.sites[world.location].name,
       summary: milestones.join(". ").slice(0, 320)
     }].slice(-32);
