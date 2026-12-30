@@ -49,7 +49,7 @@ const OGTModel = {
       return id;
     },
     async complete({ system, input, schema, onText }) {
-      const signal = AbortSignal.timeout(60000);
+      const signal = AbortSignal.timeout(onText ? 180000 : 60000);
       const response = await fetch(this.base + "/chat/completions", {
         method: "POST", signal,
         headers: { "Content-Type": "application/json" },

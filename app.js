@@ -61,7 +61,15 @@ async function send(action=draft,options={}){
  const checkpoints=s.messages.filter(m=>m.before);if(checkpoints.length>100)delete checkpoints[0].before;
  draft='';busy=!options.skipModel&&provider()!=='mock';save();render();$('#latest')?.scrollIntoView({block:'end'});
  if(!busy)return;
- try{const recent=s.messages.slice(-8).map(({before,dice,...m})=>m);const text=await OGTModel[provider()].narrate(result,{scene:sceneLocation(),player:s.name,archetype:s.class,character:s.identity,memory:RiverboundGM.recall(s),messages:recent},partial=>{const node=$('.message.gm:last-of-type .narration')||[...document.querySelectorAll('.message.gm .narration')].at(-1);if(node)node.textContent=partial});if(typeof text==='string'&&text.trim())reply.text=text;else throw Error('Empty response')}catch{reply.note='Local model unavailable; rules narration used.'}
+ let streamedNarration = '';
+ try{const recent=s.messages.slice(-8).map(({before,dice,...m})=>m);const text=await OGTModel[provider()].narrate(result,{scene:sceneLocation(),player:s.name,archetype:s.class,character:s.identity,memory:RiverboundGM.recall(s),messages:recent},partial=>{streamedNarration = partial; const node=$('.message.gm:last-of-type .narration')||[...document.querySelectorAll('.message.gm .narration')].at(-1);if(node)node.textContent=partial});if(typeof text==='string'&&text.trim())reply.text=text;else throw Error('Empty response')}catch {
+  if (streamedNarration.trim()) {
+   reply.text = streamedNarration;
+   reply.note = 'Local narration was interrupted.';
+  } else {
+   reply.note = 'Local model unavailable; rules narration used.';
+  }
+ }
  finally{busy=false;if(s===campaign){save();render();if(s.tab==='story')$('#latest')?.scrollIntoView({block:'end'})}}
 }
 function toggleAuto(){s.autoRoll=!autoRoll();save();render()}
