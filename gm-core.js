@@ -42,7 +42,8 @@ function createRiverboundGM() {
         archetype: working.class,
         encounter: working.enemy?.name || null,
         inventory: (working.inventory || []).slice(0, 40),
-        memory: recall(working)
+        memory: recall(working),
+        priorRounds: recallRounds(state, playerText)
       },
       candidates
     };
@@ -162,6 +163,36 @@ function createRiverboundGM() {
     const current = entries.filter(event => event.chapter === chapter).slice(-(6 - earlier.length));
     return clone([...earlier, ...current]);
   }
-  return Object.freeze({ version, prepare, schema, validate, mock, jsonProvider, plan, resolve, remember, recall });
+  function recallRounds(state, action, beforeTurn = Infinity) {
+    const query = String(action).toLowerCase();
+    const chapter = state.world?.chapter;
+    const location = state.world?.sites?.[state.world.location]?.name;
+    const recent = [];
+    const relevant = [];
+    for (let index = (state.messages?.length || 0) - 2; index >= 0; index--) {
+      const message = state.messages[index];
+      const response = state.messages[index + 1];
+      const memory = message.memory;
+      if (message.kind !== "player" || response.kind !== "gm" ||
+          typeof memory?.summary !== "string" || memory.round >= beforeTurn) continue;
+      const roundChapter = memory.chapter ?? message.before?.world?.chapter;
+      const sameChapter = roundChapter === chapter;
+      const namedContact = (memory.contacts || []).some(contact =>
+        contact.name && query.includes(contact.name.toLowerCase()));
+      const round = {
+        round: memory.round,
+        action: String(message.text).slice(0, 160),
+        location: response.location || message.location,
+        summary: memory.summary.slice(0, 360)
+      };
+      if (sameChapter && recent.length < 2) recent.push(round);
+      else if (relevant.length < 2 && (namedContact || (sameChapter && location && round.location === location))) {
+        relevant.push(round);
+      }
+      if (recent.length === 2 && relevant.length === 2) break;
+    }
+    return [...recent, ...relevant].sort((a, b) => a.round - b.round);
+  }
+  return Object.freeze({ version, prepare, schema, validate, mock, jsonProvider, plan, resolve, remember, recall, recallRounds });
 }
 const RiverboundGM = createRiverboundGM();

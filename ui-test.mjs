@@ -134,3 +134,22 @@ assert.ok(!run('OGT.choices(s).some(([,action])=>action.includes("what to watch 
 const failedTurn = run('s.messages.findIndex(m=>m.memory?.round===5)');
 assert.equal(run('OGT.restore(s,'+failedTurn+').world.npcMemory.guide'),undefined);
 console.log('NPC witnessed events, disposition, motive, resolution, planner parity, and rollback passed.');
+
+run("go('menu')");
+assert.match($('#view').innerHTML,/data-tab="summaries"/);
+run("go('summaries')");
+assert.match($('#view').innerHTML,/Round Summaries/);
+assert.match($('#view').innerHTML,/data-chronicle="2"/);
+assert.match($('#view').innerHTML,/Round 5/);
+run("go('story',2)");
+assert.match($('#view').innerHTML,/id="chronicle-2"/);
+const recalled = run('RiverboundGM.recallRounds(s, "Continue", s.turn)');
+assert.ok(recalled.length >= 2 && recalled.length <= 4);
+assert.ok(recalled.every(entry => entry.round < run('s.turn') && entry.summary.length <= 360));
+const plannerHistory = run('RiverboundGM.prepare(OGT,s,"Ask what happened").request.scene.priorRounds');
+assert.equal(plannerHistory.at(-1).round, run('s.turn'));
+run('s=OGT.restore(s,'+failedTurn+')');
+assert.ok(run('RiverboundGM.recallRounds(s,"Continue").every(entry=>entry.round<=s.turn)'));
+run("go('summaries')");
+assert.doesNotMatch($('#view').innerHTML,/Round 5/);
+console.log('Round summaries, story links, bounded model history, and rewind passed.');

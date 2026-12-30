@@ -7,7 +7,7 @@ function load(){try{const raw=localStorage.getItem('ogtState');return raw?JSON.p
 const saved=load();
 let s=saved&&typeof saved==='object'?{...structuredClone(blank),...saved,stats:{...blank.stats,...saved.stats,hp:saved.stats?.hp??saved.stats?.HP??36,maxHp:saved.stats?.maxHp??saved.stats?.maxHP??36},flags:{...saved.flags},messages:Array.isArray(saved.messages)?saved.messages:[],inventory:Array.isArray(saved.inventory)?saved.inventory:[]}:structuredClone(blank);
 if(s.flags.cellar&&!s.flags.scene&&!s.flags.rescued)s.flags.scene=2;
-if(!['story','character','inventory','menu','memories'].includes(s.tab))s.tab='story';
+if(!['story','character','inventory','menu','memories','summaries'].includes(s.tab))s.tab='story';
 if(s.created){const migrated=!s.world;OGT.ensureProgress(s);if(migrated&&s.messages.length){s.messages.push({kind:'gm',text:OGT.intro(s),location:OGT.location(s),note:'Your earlier chronicle and character have been preserved.'});save()}}
 function save(){try{localStorage.setItem('ogtState',JSON.stringify(s));warning=''}catch{warning='Storage unavailable. Your adventure may not survive a reload.'}}
 function provider(){try{const value=localStorage.getItem('ogtProvider');return ['ollama','aipaca'].includes(value)?value:'mock'}catch{return 'mock'}}
@@ -24,7 +24,11 @@ function prose(t){
 }
 function snapshot(){return {hp:s.stats.hp,level:s.stats.level,gold:s.gold||0,inventory:[...s.inventory],skills:structuredClone(s.skills||{}),relationships:structuredClone(s.relationships||{})}}
 function changes(before,after){const result=[];for(const [key,label] of [['hp','HP'],['gold','crowns'],['level','level']]){let d=after[key]-before[key];if(d)result.push((d>0?'+':'')+d+' '+label)}const counts=a=>a.reduce((m,v)=>(m.set(v,(m.get(v)||0)+1),m),new Map());const b=counts(before.inventory),a=counts(after.inventory);for(const item of new Set([...b.keys(),...a.keys()])){const d=(a.get(item)||0)-(b.get(item)||0);if(d)result.push((d>0?'+':'')+d+' '+item)}for(const [key,v] of Object.entries(after.skills)){const old=before.skills[key]||{rank:0,progress:0};if(v.rank>old.rank)result.push(key+' improved to +'+OGT.skillBonus(s,key));else if(v.progress>old.progress)result.push(key+' +'+(v.progress-old.progress)+' practice')}for(const [key,v] of Object.entries(after.relationships)){const old=before.relationships[key];if(!old||old.score!==v.score)result.push(OGT.contact(s,key).name+': '+OGT.disposition(v.score))}return result}
-function go(tab){if(!s.created)return;s.tab=tab;save();render();if(tab==='story')$('#latest')?.scrollIntoView({block:'end'});else window.scrollTo(0,0)}
+function go(tab, roundIndex){if(!s.created)return;s.tab=tab;save();render();if(tab==='story'){
+ const target=roundIndex==null?$('#latest'):$('#chronicle-'+roundIndex);
+ target?.scrollIntoView({block:roundIndex==null?'end':'start'});
+ if(roundIndex!=null)target?.focus({preventScroll:true});
+}else window.scrollTo(0,0)}
 async function interpretAndSend(playerText){
  const action=playerText.trim();
  if(!action||busy||pending||!s.created)return;
@@ -64,7 +68,7 @@ async function send(action=draft,options={}){
  draft='';busy=!options.skipModel&&provider()!=='mock';save();render();$('#latest')?.scrollIntoView({block:'end'});
  if(!busy)return;
  let streamedNarration = '';
- try{const recent=s.messages.slice(-8).map(({before,dice,memory,...m})=>m);const text=await OGTModel[provider()].narrate(result,{scene:sceneLocation(),player:s.name,archetype:s.class,character:s.identity,memory:RiverboundGM.recall(s),messages:recent},partial=>{streamedNarration = partial; const node=$('.message.gm:last-of-type .narration')||[...document.querySelectorAll('.message.gm .narration')].at(-1);if(node)node.textContent=partial});if(typeof text==='string'&&text.trim())reply.text=text;else throw Error('Empty response')}catch {
+ try{const recent=s.messages.slice(-8).map(({before,dice,memory,...m})=>m);const text=await OGTModel[provider()].narrate(result,{scene:sceneLocation(),player:s.name,archetype:s.class,character:s.identity,memory:RiverboundGM.recall(s),priorRounds:RiverboundGM.recallRounds(s,action,s.turn),messages:recent},partial=>{streamedNarration = partial; const node=$('.message.gm:last-of-type .narration')||[...document.querySelectorAll('.message.gm .narration')].at(-1);if(node)node.textContent=partial});if(typeof text==='string'&&text.trim())reply.text=text;else throw Error('Empty response')}catch {
   if (streamedNarration.trim()) {
    reply.text = streamedNarration;
    reply.note = 'Local narration was interrupted.';
@@ -142,7 +146,7 @@ function controls(){
 }
 function story(){
  if(!s.messages.length){s.messages=[{kind:'gm',text:OGT.intro(s),location:sceneLocation()}];save()}
- return `<div class="chapter"><span class="eyebrow">Riverbound chronicles</span><h1>Chapter ${s.world.chapter+1} · ${esc(s.world.sites.town.name)}</h1></div>${s.messages.map((m,i)=>m.kind==='player'?`<article class="message player"><div class="speaker"><span class="avatar">${esc(s.name.slice(0,1).toUpperCase())}</span><b>${esc(s.name)}</b><span class="status ${outcome(s.messages[i+1]?.roll).toLowerCase().replace(' ','-')}">${esc(m.outcome||outcome(s.messages[i+1]?.roll))}</span></div>${esc(m.text)}${editing?.index===i?editor():''}</article>`:`<article class="message gm"><div class="scene"><div><span class="eyebrow">Chronicle</span><h2>${esc(m.location||'Earlier in the adventure')}</h2></div>${roundMenu(m,i)}</div><div class="narration">${prose(m.text)}</div>${editing?.index===i?editor():''}${combatLog(m)}${m.roll||m.changes?.length?`<div class="roll ${outcome(m.roll).toLowerCase()}">${m.roll?`<b>${esc(m.roll)}</b>`:''}${(m.changes||[]).map(x=>`<div>${esc(x)}</div>`).join('')}</div>`:''}${m.note?`<small>${esc(m.note)}</small>`:''}</article>`).join('')}${controls()}<div id="latest"></div>`;
+ return `<div class="chapter"><span class="eyebrow">Riverbound chronicles</span><h1>Chapter ${s.world.chapter+1} · ${esc(s.world.sites.town.name)}</h1></div>${s.messages.map((m,i)=>m.kind==='player'?`<article class="message player"><div class="speaker"><span class="avatar">${esc(s.name.slice(0,1).toUpperCase())}</span><b>${esc(s.name)}</b><span class="status ${outcome(s.messages[i+1]?.roll).toLowerCase().replace(' ','-')}">${esc(m.outcome||outcome(s.messages[i+1]?.roll))}</span></div>${esc(m.text)}${editing?.index===i?editor():''}</article>`:`<article class="message gm" id="chronicle-${i}" tabindex="-1"><div class="scene"><div><span class="eyebrow">Chronicle</span><h2>${esc(m.location||'Earlier in the adventure')}</h2></div>${roundMenu(m,i)}</div><div class="narration">${prose(m.text)}</div>${editing?.index===i?editor():''}${combatLog(m)}${m.roll||m.changes?.length?`<div class="roll ${outcome(m.roll).toLowerCase()}">${m.roll?`<b>${esc(m.roll)}</b>`:''}${(m.changes||[]).map(x=>`<div>${esc(x)}</div>`).join('')}</div>`:''}${m.note?`<small>${esc(m.note)}</small>`:''}</article>`).join('')}${controls()}<div id="latest"></div>`;
 }
 function character(){
  OGT.ensureProgress(s);
@@ -169,6 +173,7 @@ function recordRoundMemory(before, after, action, narration) {
  }
  return {
   round: after.turn,
+  chapter: before.world.chapter,
   summary,
   contacts: Array.from(contacts, ([id, npc]) => ({
    source: before.world.chapter + ':' + id,
@@ -180,7 +185,7 @@ function recordRoundMemory(before, after, action, narration) {
  };
 }
 
-function memoryEntries(state) {
+function completedRounds(state) {
  const entries = [];
  let round = 0;
  state.messages.forEach((message, index) => {
@@ -192,10 +197,31 @@ function memoryEntries(state) {
   const contacts = message.memory?.contacts ?? roundContacts(world, message.text, summary).map(([id, npc]) =>
    ({source: world.chapter + ':' + id, name: npc.name}));
   const common = {round, action: message.text, location: response.location || message.location, summary};
-  entries.push({...common, source: 'campaign'});
-  for (const {source, name, note} of contacts) entries.push({...common, source, name, note});
+  entries.push({...common, index:index+1, contacts, roll:response.roll, changes:response.changes || [], combat:response.combat || []});
  });
  return entries.reverse();
+}
+
+function memoryEntries(state) {
+ return completedRounds(state).flatMap(({contacts, ...round}) => [
+  {...round, source:'campaign'},
+  ...contacts.slice().reverse().map(contact => ({...round, ...contact}))
+ ]);
+}
+
+function roundSummaries() {
+ const rounds = completedRounds(s);
+ return `<section class="card journal"><button type="button" data-tab="menu">Back to Campaign</button>
+ <h1>Round Summaries</h1>
+ ${rounds.map(round => `<details class="journal-round">
+  <summary><span class="label">Round ${esc(round.round)} · ${esc(round.location || 'Chronicle')}</span>
+  <strong>${esc(round.action)}</strong></summary>
+  <p>${esc(round.summary)}</p>
+  ${combatLog(round)}
+  ${round.roll ? `<p class="label">${esc(round.roll)}</p>` : ''}
+  ${round.changes.length ? `<ul>${round.changes.map(change => '<li>'+esc(change)+'</li>').join('')}</ul>` : ''}
+  <button type="button" data-chronicle="${round.index}">Read in story</button>
+ </details>`).join('') || '<p>Completed rounds will appear here.</p>'}</section>`;
 }
 
 function memoryResults(entries, source, query) {
@@ -214,8 +240,12 @@ function memories() {
  const entries = memoryEntries(s);
  const contacts = new Map(entries.filter(entry => entry.name).map(entry => [entry.source, entry.name]));
  const sources = [['campaign', 'Campaign'], ['npc', 'All NPCs'], ...contacts];
+ if (!sources.some(([id]) => id === memorySource)) memorySource = 'campaign';
+ const recalled = RiverboundGM.recall(s).slice().reverse();
  return `<section class="card"><button type="button" data-tab="menu">Back to Campaign</button>
  <h1>Memories</h1>
+ ${recalled.length ? `<details class="journal-round"><summary>Campaign milestones shared with the local model</summary>
+ <ul>${recalled.map(event => `<li>Round ${esc(event.turn)} · ${esc(event.summary)}</li>`).join('')}</ul></details>` : ''}
  <label for="memory-source">Memory source</label>
  <select id="memory-source">${sources.map(([id, name]) => `<option value="${esc(id)}"${id === memorySource ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select>
  <label for="memory-search">Search memories</label>
@@ -232,8 +262,8 @@ document.addEventListener('change', event => {
  refreshMemoryResults();
 });
 
-function menu(){return `<section class="card"><h1>Campaign</h1><button type="button" data-tab="memories" class="menu-row">Memories</button><p>Victories: ${s.flags.wins||0}</p><button type="button" data-auto="1" class="menu-row">Auto-roll skill checks <span>${autoRoll()?"On":"Off"}</span></button><button id="mode" class="menu-row" ${busy?'disabled':''}>Narrator <span>${({ollama:'Local Ollama',aipaca:'Local AIPaca',mock:'Offline rules'})[provider()]}</span></button><p class="label">Procedural offline rules generate a seeded world with persistent choices. They interpret common actions, but are not a language model. Local narrators require a running service.</p>${provider()==='aipaca'?'<button id="check-aipaca" class="menu-row">Test AIPaca connection</button>':''}<button id="reset" class="menu-row" ${busy?'disabled':''}>Reset campaign</button></section>`}
-function render(){$('#view').innerHTML=(!s.created?setup():({story,character,inventory,menu,memories}[s.tab]||story)())+(warning?`<p role="alert">${esc(warning)}</p>`:'');document.querySelectorAll('.tabs button').forEach(b=>{b.classList.toggle('active',b.dataset.tab===(s.tab==='memories'?'menu':s.tab));b.disabled=!s.created});$('#profile').disabled=!s.created;$('#menu').disabled=!s.created;}
+function menu(){return `<section class="card"><h1>Campaign</h1><button type="button" data-tab="memories" class="menu-row">Memories <span>People and events</span></button><button type="button" data-tab="summaries" class="menu-row">Round Summaries <span>Actions and outcomes</span></button><p>Victories: ${s.flags.wins||0}</p><button type="button" data-auto="1" class="menu-row">Auto-roll skill checks <span>${autoRoll()?"On":"Off"}</span></button><button id="mode" class="menu-row" ${busy?'disabled':''}>Narrator <span>${({ollama:'Local Ollama',aipaca:'Local AIPaca',mock:'Offline rules'})[provider()]}</span></button><p class="label">Procedural offline rules generate a seeded world with persistent choices. They interpret common actions, but are not a language model. Local narrators require a running service.</p>${provider()==='aipaca'?'<button id="check-aipaca" class="menu-row">Test AIPaca connection</button>':''}<button id="reset" class="menu-row" ${busy?'disabled':''}>Reset campaign</button></section>`}
+function render(){$('#view').innerHTML=(!s.created?setup():({story,character,inventory,menu,memories,summaries:roundSummaries}[s.tab]||story)())+(warning?`<p role="alert">${esc(warning)}</p>`:'');document.querySelectorAll('.tabs button').forEach(b=>{b.classList.toggle('active',b.dataset.tab===(['memories','summaries'].includes(s.tab)?'menu':s.tab));b.disabled=!s.created});$('#profile').disabled=!s.created;$('#menu').disabled=!s.created;}
 document.addEventListener('click',event=>{if(!event.target.closest('.round-menu'))document.querySelectorAll('.round-menu[open]').forEach(x=>x.open=false);
  const b=event.target.closest('button');if(!b||b.disabled)return;
  if(b.dataset.auto){toggleAuto();return}
@@ -242,6 +272,7 @@ document.addEventListener('click',event=>{if(!event.target.closest('.round-menu'
  if(b.id==='cancel-edit'){editing=null;render();return}
  if(b.dataset.regen!==undefined){const i=Number(b.dataset.regen);rewind(i,s.messages[i]?.text,true);return}
  if(b.dataset.editAction!==undefined||b.dataset.editNarration!==undefined){editing={type:b.dataset.editAction!==undefined?'action':'narration',index:Number(b.dataset.editAction??b.dataset.editNarration)};render();$('#edit-text')?.focus();return}
+ if(b.dataset.chronicle!==undefined){go('story',Number(b.dataset.chronicle));return}
  if(b.dataset.tab)go(b.dataset.tab);else if(b.id==='profile')go('character');else if(b.id==='menu')go('menu');else if(b.dataset.action)send(b.dataset.action);else if(b.dataset.use){s.tab='story';send(b.dataset.use)}else if(b.id==='mode'){try{localStorage.setItem('ogtProvider',({mock:'aipaca',aipaca:'ollama',ollama:'mock'})[provider()]);render()}catch{warning='Cannot save narrator setting';render()}}else if(b.id==='check-aipaca'){b.disabled=true;b.textContent='Connecting…';OGTModel.aipaca.check().then(id=>{b.textContent='Connected: '+id},()=>{b.textContent='Could not connect. Check AIPaca and browser local network permission.'}).finally(()=>{b.disabled=false})}else if(b.id==='reset'&&confirm('Reset campaign? This deletes your current adventure.')){s=structuredClone(blank);draft='';pending=null;editing=null;memorySource='campaign';memoryQuery='';save();render();window.scrollTo(0,0)}});
 document.addEventListener('input', event => {
  if (event.target.id === 'action') draft = event.target.value;
