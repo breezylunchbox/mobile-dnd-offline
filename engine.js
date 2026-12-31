@@ -126,6 +126,7 @@ const OGT={
   const rollDie=(sides,meta)=>Math.max(1,Math.min(sides,Math.floor(Number(die(sides,meta)))||1));
   const r=seeded(hash(w.seed+':'+w.chapter+':'+s.turn+':'+a+':'+(s.narrationRevision||0)));const vary=arr=>pick(arr,r);
   const say=(narration,roll='',extras={})=>{w.history.push({turn:s.turn,location:w.location,action:String(action).slice(0,200),result:narration.slice(0,240)});w.history=w.history.slice(-30);return {narration,roll,...extras}};
+  const unrecognized=narration=>say(narration,'',{recognized:false,note:'That specific action was not understood by the offline rules.'});
   const contact=(id,delta,note)=>{const old=s.relationships[id]||{score:0};s.relationships[id]={score:Math.max(-2,Math.min(3,old.score+delta)),note}};
   const gainXP=amount=>{p.xp+=amount;while(p.xp>=p.level*15){p.xp-=p.level*15;p.level++;p.maxHp+=4;p.hp=Math.min(p.maxHp,p.hp+4)}};
   const check=(skill,dc,yes,no)=>{let b=this.skillBonus(s,skill),d=rollDie(20,{kind:'check',skill,dc,modifier:b}),ok=d+b>=dc;this.practice(s,skill,ok);gainXP(ok?3:1);return say(ok?yes():no(),skill+' • d20 '+d+' '+(b<0?'− '+Math.abs(b):'+ '+b)+' vs '+dc+' • '+(ok?'Success':'Failure'))};
@@ -138,7 +139,7 @@ const OGT={
   if(s.enemy){
    let e=s.enemy;if(/\b(flee|escape|retreat|run away)\b/.test(a)){s.enemy=null;w.location='wild';return say('You withdraw along the old road, leaving the guard behind. '+describe(w))}
    const social=/\b(persuade|negotiate|convince|bargain|surrender|parley)\b/.test(a),disarm=/\b(disarm|grapple|wrestle)\b/.test(a),guard=!attack&&!social&&!disarm&&/\b(guard|defend|block|dodge)\b/.test(a);
-   if(!attack&&!social&&!disarm&&!guard)return say(e.name+' keeps you within reach. You can try to disarm them, negotiate, defend, withdraw, or strike.');
+   if(!attack&&!social&&!disarm&&!guard)return unrecognized(e.name+' keeps you within reach. You can try to disarm them, negotiate, defend, withdraw, or strike.');
    const skill=social?'Persuasion':disarm?'Athletics':/shoot/.test(a)?'Ranged':/cast/.test(a)?'Arcana':'Melee';
    const b=this.skillBonus(s,skill),dc=social?(e.hp<=e.max/2?10:14):disarm?13:e.ac;
    const d=guard?0:rollDie(20,{kind:'check',skill,dc,modifier:b}),hit=!guard&&d+b>=dc;
@@ -214,7 +215,7 @@ const OGT={
    if(!q.cleared&&(talk||/\b(sneak|hide|distract|stealth|slip)\b/.test(a)))return check(talk?'Persuasion':'Stealth',13,()=>{q.cleared=true;return talk?'The guard lowers its weapon. “Take what you came for. Leave the stone untouched.”':'You wait for the guard to turn, then pass behind a fallen pillar. The recess is within reach.'},()=> 'The guard catches your movement and blocks the recess. It has not yet attacked.');
    if(search)return say(q.cleared?'You examine the empty chamber and find nothing else of note.':'The recess holds '+q.relic+'. The guard watches you closely. You can try to distract it, speak to it, or fight.');
   }
-  return say('You pause in '+w.sites[w.location].name+'. '+w.sites[w.location].detail+'\n\n'+(w.location==='town'?'You can speak with '+n.patron.name+', investigate the market, rest, or leave for '+w.sites.wild.name+'.':w.location==='wild'?'Try inspecting the trail, crossing the obstacle, speaking with '+n.guide.name+', or returning to town.':'The guard and the relic are the obvious points of interest. You can examine them, negotiate, sneak, or withdraw.'),'',{note:'That specific action was not understood by the offline rules.'});
+  return unrecognized('You pause in '+w.sites[w.location].name+'. '+w.sites[w.location].detail+'\n\n'+(w.location==='town'?'You can speak with '+n.patron.name+', investigate the market, rest, or leave for '+w.sites.wild.name+'.':w.location==='wild'?'Try inspecting the trail, crossing the obstacle, speaking with '+n.guide.name+', or returning to town.':'The guard and the relic are the obvious points of interest. You can examine them, negotiate, sneak, or withdraw.'));
  }
 };
 
