@@ -131,18 +131,14 @@ async function send(action=draft,options={}){
  const {signal} = controller;
  let streamedNarration = '';
  try {
-  const recentMessages = s.messages.slice(-8,-2).map(({kind,text,location})=>({
-   kind, text:String(text??'').slice(0,400), location
-  }));
   const text = await awaitLocalModel(OGTModel[provider()].narrate({
    player: {name:s.name, archetype:s.class, identity:s.identity},
    past: {
     milestones:RiverboundGM.recall(checkpoint),
-    priorRounds:RiverboundGM.recallRounds(s,action,s.turn),
-    recentMessages
+    priorRounds:RiverboundGM.recallRounds(s,action,s.turn)
    },
    currentTurn: {
-    action, from:at, to:reply.location,
+    action, chapter:s.world.chapter, from:at, to:reply.location,
     resolved: {narration:result.narration, roll:reply.roll, combat:reply.combat, changes:reply.changes}
    }
   }, partial=>{
