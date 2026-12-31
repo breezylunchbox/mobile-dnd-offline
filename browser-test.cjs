@@ -150,5 +150,40 @@ await restore.reload();
 assert.equal(await restore.locator('.message.gm .narration').last().innerText(),rulesText);
 assert.deepEqual(errors,[]);
 console.log('320 CSS px touch: skip active Ollama narration, abort fetch, restore rules text, and retain the resolved turn after offline reload passed.');
+
+await restore.evaluate(()=>{
+ const campaign={...OGT.createCampaign({name:'Roll Traveler',class:'Spellsword',seed:5}),
+  created:true,tab:'story',messages:[],autoRoll:false};
+ OGT.resolve(campaign,'Travel to '+campaign.world.sites.wild.name);
+ OGT.resolve(campaign,'Ask for help');
+ OGT.resolve(campaign,'Travel to '+campaign.world.sites.ruin.name);
+ localStorage.setItem('ogtState',JSON.stringify(campaign));
+ localStorage.removeItem('ogtTab');
+ localStorage.setItem('ogtProvider','mock');
+});
+await restore.reload();
+await restore.locator('.suggestion').first().tap();
+await restore.getByRole('button',{name:'Roll d20'}).waitFor();
+const beforeCombat=await restore.evaluate(()=>localStorage.getItem('ogtState'));
+await restore.reload();
+await restore.evaluate(()=>{Math.random=()=>0.99});
+await restore.getByRole('button',{name:'Roll d20'}).tap();
+await restore.getByRole('button',{name:'Roll d6'}).waitFor();
+assert.equal(await restore.evaluate(()=>localStorage.getItem('ogtState')),beforeCombat);
+await restore.reload();
+assert.match(await restore.locator('.dice-prior').innerText(),/Hit confirmed: d20 20/);
+await restore.evaluate(()=>{Math.random=()=>0.5});
+await restore.getByRole('button',{name:'Roll d6'}).tap();
+const combat=await restore.evaluate(()=>JSON.parse(localStorage.getItem('ogtState')));
+assert.equal(combat.turn,4);
+assert.deepEqual(combat.messages.at(-2).dice.slice(0,2),[20,4]);
+assert.equal(await restore.evaluate(()=>localStorage.getItem('ogtManualRoll')),null);
+await restore.locator('.suggestion').first().tap();
+await restore.getByRole('button',{name:'Cancel',exact:true}).tap();
+await restore.reload();
+assert.equal(await restore.locator('#roll-panel').count(),0);
+assert.equal(await restore.locator('.message.player').count(),1);
+assert.deepEqual(errors,[]);
+console.log('320 CSS px offline touch: skill and damage rolls resume after reload, commit one turn, and canceled rolls stay cleared.');
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

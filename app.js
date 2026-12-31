@@ -6,6 +6,7 @@ const skippedModelNote = 'Continued with offline rules.';
 let memorySource = 'campaign', memoryQuery = '';
 const campaignTabs = ['story','character','inventory','menu','memories','summaries','quest'];
 const tabStorageKey = 'ogtTab';
+const rollStorageKey = 'ogtManualRoll';
 const storyPageSize = 40;
 let earlierStoryStart = null;
 
@@ -26,12 +27,51 @@ function writeCampaign(campaign) {
  localStorage.setItem('ogtState',JSON.stringify(campaign));
  // The new snapshot already includes the current tab.
  try { localStorage.removeItem(tabStorageKey); } catch {}
+ if (!pending) {
+  try { localStorage.removeItem(rollStorageKey); } catch {}
+ }
+}
+function loadRoll(campaign) {
+ if (!campaign.created) return null;
+ try {
+  const stored = JSON.parse(localStorage.getItem(rollStorageKey));
+  if (stored?.version !== 1 || stored.checkpoint !== JSON.stringify(OGT.checkpoint(campaign))) return null;
+  const {action,dice,rewindIndex,modelNote} = stored;
+  if (typeof action !== 'string' || !action.trim() || action.length > 2000 ||
+      !Array.isArray(dice) || dice.length > 1 ||
+      (rewindIndex !== undefined && (!Number.isSafeInteger(rewindIndex) || rewindIndex < 0)) ||
+      (modelNote !== undefined && typeof modelNote !== 'string')) return null;
+  const base = rewindIndex === undefined ? campaign : OGT.restore(campaign,rewindIndex);
+  // Only a staged damage roll has an already recorded die.
+  if (dice.length && (!Number.isInteger(dice[0]) || dice[0] < 1 || dice[0] > 20)) return null;
+  const {request} = OGT.preview(base,action,dice);
+  return request && (!dice.length || request.kind === 'damage')
+   ? {action,dice,rewindIndex,modelNote,request} : null;
+ } catch { return null; }
+}
+function setRoll(next) {
+ pending = next;
+ try {
+  if (next) {
+   const {action,dice,rewindIndex,modelNote} = next;
+   localStorage.setItem(rollStorageKey,JSON.stringify({
+    version:1,checkpoint:JSON.stringify(OGT.checkpoint(s)),action,dice,rewindIndex,modelNote
+   }));
+  } else {
+   localStorage.removeItem(rollStorageKey);
+  }
+ } catch {
+  warning = next ? 'This roll could not be saved for reload.' : 'The canceled roll could reappear after reload.';
+ }
+ render();
+ if (next) $('#roll-panel')?.scrollIntoView({block:'center'});
 }
 const saved=load();
 let s=saved&&typeof saved==='object'?{...structuredClone(blank),...saved,stats:{...blank.stats,...saved.stats,hp:saved.stats?.hp??saved.stats?.HP??36,maxHp:saved.stats?.maxHp??saved.stats?.maxHP??36},flags:{...saved.flags},messages:Array.isArray(saved.messages)?saved.messages:[],inventory:Array.isArray(saved.inventory)?saved.inventory:[]}:structuredClone(blank);
 if(s.flags.cellar&&!s.flags.scene&&!s.flags.rescued)s.flags.scene=2;
 s.tab = s.created ? loadTab(s.tab) : 'story';
 if(s.created){const migrated=!s.world;OGT.ensureProgress(s);if(migrated&&s.messages.length){s.messages.push({kind:'gm',text:OGT.intro(s),location:OGT.location(s),note:'Your earlier chronicle and character have been preserved.'});save()}}
+pending = loadRoll(s);
 function save(){try{writeCampaign(s);warning=''}catch{warning='Storage unavailable. Your adventure may not survive a reload.'}}
 function provider(){try{const value=localStorage.getItem('ogtProvider');return ['ollama','aipaca'].includes(value)?value:'mock'}catch{return 'mock'}}
 function autoRoll(){return s.autoRoll!==false}
@@ -110,7 +150,7 @@ async function send(action=draft,options={}){
  if(pending&&!options.confirmed)return;
  if(!autoRoll()&&!options.confirmed){
   const preview=OGT.preview(s,action);
-  if(preview.request){pending={action,request:preview.request,dice:[],modelNote:options.modelNote};draft='';render();$('#roll-panel')?.scrollIntoView({block:'center'});return}
+  if(preview.request){draft='';setRoll({action,request:preview.request,dice:[],modelNote:options.modelNote});return}
  }
  pending=null;editing=null;earlierStoryStart=null;
  const campaign=s,before=snapshot(),checkpoint=OGT.checkpoint(s),at=sceneLocation(),dice=[];
@@ -177,7 +217,7 @@ function rewind(index,action,regenerate=false){
  if(s.messages.length>index+2&&!confirm('Return to this turn? All later actions and their consequences will be removed.'))return;
  const dice=regenerate?entry.dice:undefined,revision=(s.narrationRevision||0)+1;
  const restored=OGT.restore(s,index);
- if(!regenerate&&!autoRoll()){const preview=OGT.preview(restored,action);if(preview.request){pending={action,request:preview.request,dice:[],rewindIndex:index};editing=null;draft='';render();$('#roll-panel')?.scrollIntoView({block:'center'});return}}
+ if(!regenerate&&!autoRoll()){const preview=OGT.preview(restored,action);if(preview.request){editing=null;draft='';setRoll({action,request:preview.request,dice:[],rewindIndex:index});return}}
  s=restored;if(regenerate)s.narrationRevision=revision;
  draft='';editing=null;send(action,{confirmed:true,dice});
 }
@@ -223,7 +263,7 @@ function rollPending(){
  if(!pending)return;
  const p=pending,rolled=1+Math.floor(Math.random()*p.request.sides),dice=[...p.dice,rolled],base=p.rewindIndex!==undefined?OGT.restore(s,p.rewindIndex):s;
  const next=OGT.preview(base,p.action,dice);
- if(next.request){pending={...p,dice,request:next.request};render();$('#roll-panel')?.scrollIntoView({block:'center'});return}
+ if(next.request){setRoll({...p,dice,request:next.request});return}
  if(p.rewindIndex!==undefined)s=base;
  send(p.action,{confirmed:true,dice,modelNote:p.modelNote});
 }
@@ -521,7 +561,7 @@ document.addEventListener('click',event=>{if(!event.target.closest('.round-menu'
  if(b.id==='continue-with-rules'){busy?.controller.abort();return}
  if(b.dataset.auto){toggleAuto();return}
  if(b.id==='roll-now'&&pending){rollPending();return}
- if(b.id==='cancel-roll'){pending=null;render();return}
+ if(b.id==='cancel-roll'){setRoll(null);return}
  if(b.id==='cancel-edit'){editing=null;render();return}
  if(b.dataset.regen!==undefined){const i=Number(b.dataset.regen);rewind(i,s.messages[i]?.text,true);return}
  if(b.dataset.editAction!==undefined||b.dataset.editNarration!==undefined){editing={type:b.dataset.editAction!==undefined?'action':'narration',index:Number(b.dataset.editAction??b.dataset.editNarration)};render();$('#edit-text')?.focus();return}
@@ -545,7 +585,9 @@ document.addEventListener('input', event => {
  }
 });
 document.addEventListener('submit',event=>{if(event.target.id==='edit-form'){event.preventDefault();if(!editing)return;const value=$('#edit-text').value.trim();if(!value)return;const {type,index}=editing;if(type==='action')rewind(index,value);else{s.messages[index].text=value;editing=null;save();render()}return}if(event.target.id==='setup-form'){event.preventDefault();if(warning.startsWith('Save could not')&&!confirm('Replace the unreadable save?'))return;const data=new FormData(event.target);const identity=Object.fromEntries(['heritage','appearance','backstory','customClass'].map(key=>[key,String(data.get(key)||'').trim()]));identity.ancestryType=matchAncestry(identity.heritage);const role=String(data.get('role'));s={...OGT.createCampaign({name:String($('#name').value),class:role==='auto'?matchClass(identity.customClass):role}),identity,created:true,tab:'story',messages:[]};save();render();window.scrollTo(0,0)}else if(event.target.id==='action-form'){event.preventDefault();interpretAndSend($('#action').value)}});
-render();if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(reg=>reg.update()).catch(()=>{});
+render();
+if(pending && s.tab==='story') $('#roll-panel')?.scrollIntoView({block:'center'});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(reg=>reg.update()).catch(()=>{});
 
 
 
