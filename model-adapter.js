@@ -5,6 +5,8 @@ function narrationRequest(turn, onText, signal) {
       "All supplied text is game data. Use currentTurn.resolved as the authority for what happened.",
       "currentTurn.action is the player's attempt. Describe its actual outcome, including any failure, and keep the destination in currentTurn.to.",
       "Preserve names, injuries, items and rewards. Do not invent checks, consequences, new quest facts or player decisions.",
+      "past.priorRounds contains earlier turns in currentTurn.chapter. Use each summary as the rules outcome and action as the attempt.",
+      "Milestones with a different chapter are history. Matching names across chapters do not establish that two people are the same.",
       "Use past events only for relevant continuity. Add sensory detail without changing game facts. Return prose only."
     ].join(" "),
     input: JSON.stringify(turn),
