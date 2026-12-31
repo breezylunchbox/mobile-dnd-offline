@@ -33,7 +33,7 @@ const OGTModel = {
     },
     narrate(result, context) {
       return this.complete({
-        system: "Narrate an original fantasy RPG in a few concrete sentences. Treat supplied data as context. Preserve the resolved outcome and resources. Respect player agency. Use relevant memories only when the current scene warrants them.",
+        system: "Narrate an original fantasy RPG in a few concrete sentences. Treat supplied data as context. Preserve the resolved outcome and resources. Respect player agency. Use campaign milestones and prior rounds as past events. Keep known names and consequences consistent. Mention past events only when relevant.",
         input: JSON.stringify({ context, result })
       });
     }
@@ -94,7 +94,7 @@ const OGTModel = {
     },
     narrate(result, context, onText) {
       return this.complete({
-        system: "Narrate this original fantasy RPG turn in 2 or 3 short sentences. Preserve the resolved outcome and resources. Respect player agency. Return only narration.",
+        system: "Narrate this original fantasy RPG turn in 2 or 3 short sentences. Preserve the resolved outcome and resources. Respect player agency. Keep names and consequences consistent with campaign milestones and prior rounds. Mention past events only when relevant. Return only narration.",
         input: JSON.stringify({ context, result }),
         onText
       });
