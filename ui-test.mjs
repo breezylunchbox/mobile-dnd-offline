@@ -220,3 +220,44 @@ await run("send('Ask about the reward',{skipModel:true})");
 assert.equal(($('#view').innerHTML.match(/class="message /g) || []).length,40);
 assert.equal(JSON.parse(local.get('ogtState')).messages.length,203);
 console.log('Long story window, older rounds, journal links, saved history, and offline continuation passed.');
+
+run("s={...OGT.createCampaign({name:'Backup Traveler',class:'Spellsword',seed:5}),created:true,tab:'story',messages:[],autoRoll:false};render()");
+await run("send('Search the market for clues',{confirmed:true,dice:[20]})");
+run("go('menu')");
+const backupFixture = run('JSON.stringify({format:backupFormat, version:backupVersion, campaign:s})');
+const backup = JSON.parse(backupFixture);
+const expectedRestore = {...backup.campaign, tab:'story'};
+assert.deepEqual(JSON.parse(run('JSON.stringify(readBackup('+JSON.stringify(backupFixture)+'))')),expectedRestore);
+ctx.backupFile = {size:backupFixture.length, text:async()=>backupFixture};
+const existingSave = local.get('ogtState');
+await run('restoreBackup(backupFile)');
+assert.equal(local.get('ogtState'),existingSave);
+assert.match($('#backup-status').textContent,/already has a save/);
+
+run('s=structuredClone(blank);render()');
+assert.match($('#view').innerHTML,/Restore campaign backup/);
+local.set('ogtState',JSON.stringify({created:false}));
+const emptySave = local.get('ogtState');
+ctx.backupFile.text = async () => JSON.stringify({...backup, version:2});
+await run('restoreBackup(backupFile)');
+assert.match($('#backup-status').textContent,/version is unsupported/);
+ctx.backupFile.text = async () => JSON.stringify({...backup,campaign:{...backup.campaign,world:{version:1}}});
+await run('restoreBackup(backupFile)');
+assert.match($('#backup-status').textContent,/missing valid campaign data/);
+assert.equal(local.get('ogtState'),emptySave);
+
+ctx.backupFile.text = async () => backupFixture;
+const setItem = ctx.localStorage.setItem;
+ctx.localStorage.setItem = () => {throw Error('Storage full')};
+await run('restoreBackup(backupFile)');
+assert.match($('#backup-status').textContent,/Could not save/);
+assert.equal(run('s.created'),false);
+assert.equal(local.get('ogtState'),emptySave);
+
+ctx.localStorage.setItem = setItem;
+await run('restoreBackup(backupFile)');
+assert.deepEqual(JSON.parse(local.get('ogtState')),expectedRestore);
+assert.equal(run('OGT.restore(s,1).turn'),0);
+await run("send('Ask about the reward')");
+assert.equal(run('s.turn'),expectedRestore.turn+1);
+console.log('Versioned campaign backup, occupied save protection, invalid data, failed writes, replay and offline continuation passed.');
