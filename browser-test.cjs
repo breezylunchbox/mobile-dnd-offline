@@ -34,7 +34,14 @@ await page.evaluate(()=>navigator.serviceWorker.ready);
 await page.reload();await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
 await ctx.setOffline(true);await page.reload();
 assert.equal(await page.locator('.message.player').count(),2);
+const savedBeforeNavigation=await page.evaluate(()=>localStorage.getItem('ogtState'));
+await page.locator('.tabs [data-tab=inventory]').tap();
+assert.equal(await page.evaluate(()=>localStorage.getItem('ogtState')),savedBeforeNavigation);
+await page.reload();
+await page.getByRole('heading',{name:'Satchel'}).waitFor();
+await page.locator('.tabs [data-tab=story]').tap();
 await page.locator('.suggestion').last().tap();assert.equal(await page.locator('.message.player').count(),3);
+assert.equal(await page.evaluate(()=>localStorage.getItem('ogtTab')),null);
 assert.equal(await page.evaluate(()=>document.activeElement.matches('.message.gm:last-of-type')),true);
 assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
 assert.deepEqual(errors,[]);console.log('Pixel 7 emulation: touch, custom action, character navigation, no horizontal overflow, offline reload and offline action passed.');
@@ -47,7 +54,7 @@ const [download]=await Promise.all([
 assert.match(download.suggestedFilename(),/^riverbound-campaign-\d{4}-\d{2}-\d{2}\.json$/);
 const buffer=await readFile(await download.path());
 const backup=JSON.parse(buffer);
-assert.deepEqual(backup.campaign,await page.evaluate(()=>JSON.parse(localStorage.getItem('ogtState'))));
+assert.deepEqual(backup.campaign,await page.evaluate(()=>({...JSON.parse(localStorage.getItem('ogtState')),tab:'menu'})));
 assert.equal(await page.locator('#restore-backup').count(),0);
 
 const fresh=await browser.newContext({...devices['Pixel 7'],serviceWorkers:'allow'});
@@ -63,6 +70,7 @@ assert.equal(await restore.evaluate(()=>document.documentElement.scrollWidth<=in
 await restore.locator('#backup-file').setInputFiles({name:'broken.json',mimeType:'application/json',buffer:Buffer.from('{')});
 await restore.getByRole('status').filter({hasText:'not readable JSON'}).waitFor();
 assert.equal(await restore.evaluate(()=>localStorage.getItem('ogtState')),null);
+await restore.evaluate(()=>localStorage.setItem('ogtTab','menu'));
 const [chooser]=await Promise.all([
  restore.waitForEvent('filechooser'),
  restore.getByRole('button',{name:'Restore campaign backup'}).tap()
@@ -70,6 +78,7 @@ const [chooser]=await Promise.all([
 await chooser.setFiles({name:download.suggestedFilename(),mimeType:'application/json',buffer});
 await restore.locator('.message.player').first().waitFor();
 assert.deepEqual(await restore.evaluate(()=>JSON.parse(localStorage.getItem('ogtState'))),{...backup.campaign,tab:'story'});
+assert.equal(await restore.evaluate(()=>localStorage.getItem('ogtTab')),null);
 await restore.reload();
 assert.equal(await restore.locator('.message.player').count(),3);
 await restore.locator('.suggestion').first().tap();
