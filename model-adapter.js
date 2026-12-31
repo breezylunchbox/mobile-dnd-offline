@@ -12,38 +12,65 @@ function narrationRequest(turn, onText) {
   };
 }
 
+async function readOllamaNarration(body, onText) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "", narration = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = done ? "" : lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const chunk = JSON.parse(line);
+        if (chunk.error) throw new Error("Ollama generation failed");
+        const text = chunk.message?.content;
+        if (typeof text === "string" && text) {
+          narration += text;
+          onText(narration);
+        }
+        if (chunk.done === true) return narration;
+      }
+      if (done) throw new Error("Ollama stream ended early");
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
 const OGTModel = {
   ollama: {
     endpoint: "http://localhost:11434/api/chat",
     model: "qwen3:8b",
-    async complete({ system, input, schema }) {
+    async complete({ system, input, schema, onText }) {
+      const stream = !schema && typeof onText === "function";
       const body = {
-        model: this.model, stream: false,
+        model: this.model, stream, think: false,
+        options: schema ? { temperature: 0, num_predict: 128 } : { num_predict: 180 },
         messages: [
           { role: "system", content: system },
           { role: "user", content: input }
         ]
       };
-      if (schema) {
-        body.format = schema;
-        body.think = false;
-        body.options = { temperature: 0, num_predict: 128 };
-      }
+      if (schema) body.format = schema;
       const response = await fetch(this.endpoint, {
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(stream ? 180000 : 20000),
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body)
       });
       if (!response.ok) throw new Error("Ollama unavailable");
+      if (stream) return readOllamaNarration(response.body, onText);
       const { message } = await response.json();
       if (typeof message?.content !== "string" || !message.content.trim()) {
         throw new Error("Empty model response");
       }
       return message.content;
     },
-    narrate(turn) {
-      return this.complete(narrationRequest(turn));
+    narrate(turn, onText) {
+      return this.complete(narrationRequest(turn, onText));
     }
   },
   aipaca: {
