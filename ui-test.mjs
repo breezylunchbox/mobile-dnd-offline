@@ -77,18 +77,33 @@ console.log('Mocked local model confirmation, offline fallback, saved milestones
 ollama.complete=ollamaComplete;
 Object.assign(ctx,{AbortSignal,TextDecoder});
 const modelRequests=[];
-const longNarration='The market gives up no clue. '.repeat(20);
+const longNarration='The market gives up no clue. The café is quiet. '.repeat(12);
+const ollamaRecord = (content, done=false) => JSON.stringify({message:{content},done});
+const streamBytes = new TextEncoder().encode([
+ JSON.stringify({message:{thinking:'Internal trace'},done:false}),
+ '',
+ ollamaRecord(longNarration),
+ ollamaRecord('',true)
+].join('\r\n'));
+const split = streamBytes.indexOf(0xc3)+1; // split the first é across UTF-8 chunks
 ctx.fetch=async (url,options)=>{
  if(url.endsWith('/models'))return Response.json({data:[{id:'test-model'}]});
  const body=JSON.parse(options.body);
  modelRequests.push({url,body});
  if(body.format)return Response.json({message:{content:'{"version":1,"choiceId":null}'}});
- if(url.includes('11434'))return Response.json({message:{content:longNarration}});
+ if(url.includes('11434'))return new Response(new ReadableStream({start(controller){
+  controller.enqueue(streamBytes.slice(0,split));
+  controller.enqueue(streamBytes.slice(split));
+  controller.close();
+ }}));
  return new Response('data: {"choices":[{"delta":{"content":"You spot the clue."}}]}\n\ndata: [DONE]\n\n');
 };
 run("s={...OGT.createCampaign({name:'Tester',class:'Spellsword',seed:5}),created:true,tab:'story',messages:[]};render()");
 await run("send('Search the market for clues',{confirmed:true,dice:[1]})");
 const [ollamaFailure]=modelRequests;
+assert.equal(ollamaFailure.body.stream,true);
+assert.equal(ollamaFailure.body.think,false);
+assert.equal(ollamaFailure.body.options.num_predict,180);
 const failure=JSON.parse(ollamaFailure.body.messages[1].content);
 assert.match(failure.currentTurn.resolved.roll,/Failure/);
 assert.equal(failure.currentTurn.action,'Search the market for clues');
@@ -110,9 +125,21 @@ local.set('ogtProvider','ollama');
 await run("interpretAndSend('Dance on the table')");
 assert.equal(modelRequests.length,3);
 assert.ok(modelRequests.at(-1).body.format);
+assert.equal(modelRequests.at(-1).body.stream,false);
 assert.match(run('s.messages.at(-1).note'),/not understood/);
 assert.match(run('s.messages.at(-1).text'),/You pause in/);
 console.log('Ollama and AIPaca prompts, resolved outcomes, bounded history, streaming, and unrecognized-action fallback passed.');
+
+ctx.fetch=async()=>new Response(ollamaRecord('Twelve crowns await you.')+'\n');
+await run("send('Ask about the reward')");
+assert.equal(run('s.messages.at(-1).text'),'Twelve crowns await you.');
+assert.match(run('s.messages.at(-1).note'),/interrupted/);
+assert.equal(JSON.parse(local.get('ogtState')).messages.at(-1).text,'Twelve crowns await you.');
+ctx.fetch=async()=>new Response('{"error":"Model unloaded"}\n');
+await run("send('Ask about the reward')");
+assert.match(run('s.messages.at(-1).text'),/Twelve crowns/);
+assert.match(run('s.messages.at(-1).note'),/rules narration used/);
+console.log('Ollama partial narration survives interruption; errors before text keep the rules narration.');
 
 run("s={...OGT.createCampaign({name:'Tester',class:'Spellsword',seed:5}),created:true,tab:'story',messages:[]};render()");
 local.set('ogtProvider','mock');

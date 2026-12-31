@@ -88,20 +88,34 @@ console.log('Pixel 7 emulation: offline download, invalid file rejection, touch 
 
 await restore.evaluate(()=>{
  localStorage.setItem('ogtProvider','ollama');
- OGTModel.ollama.narrate=(_turn,onText)=>new Promise(resolve=>{
-  onText('The narrator begins.');
-  window.finishNarration=()=>resolve('The narrator finishes.');
- });
+ const originalFetch=window.fetch;
+ window.fetch=(url,options)=>{
+  if(url!==OGTModel.ollama.endpoint)return originalFetch(url,options);
+  window.ollamaRequest=JSON.parse(options.body);
+  const encoder=new TextEncoder();
+  return Promise.resolve(new Response(new ReadableStream({start(controller){
+   const write=(content,done)=>controller.enqueue(encoder.encode(JSON.stringify({message:{content},done})+'\n'));
+   write('The narrator begins.',false);
+   window.finishNarration=()=>{
+    write(' The narrator finishes.',true);
+    controller.close();
+   };
+  }})));
+ };
 });
 await restore.locator('.suggestion').first().tap();
+await restore.getByText('The narrator begins.',{exact:true}).waitFor();
 await restore.getByRole('status').filter({hasText:'The narrator is writing'}).waitFor();
+assert.equal(await restore.evaluate(()=>window.ollamaRequest.stream),true);
 await restore.getByRole('button',{name:'Jump to next action'}).tap();
 const scrollBefore=await restore.evaluate(()=>scrollY);
 await restore.evaluate(()=>window.finishNarration());
-await restore.getByText('The narrator finishes.',{exact:true}).waitFor();
+await restore.getByText('The narrator begins. The narrator finishes.',{exact:true}).waitFor();
+assert.equal(await restore.evaluate(()=>JSON.parse(localStorage.getItem('ogtState')).messages.at(-1).text),
+ 'The narrator begins. The narrator finishes.');
 assert.equal(await restore.evaluate(()=>document.activeElement.id),'turn-actions');
 assert.ok(await restore.evaluate(()=>scrollY)<=scrollBefore+2);
 assert.deepEqual(errors,[]);
-console.log('320 CSS px and Pixel 7: new response in view, one-tap Actions shortcut, and stable focus and scroll during narration completion passed.');
+console.log('320 CSS px and Pixel 7: new response in view, one-tap Actions shortcut, visible Ollama text before completion, correct save, and stable focus and scroll passed.');
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})
