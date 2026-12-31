@@ -3,6 +3,8 @@ const $=q=>document.querySelector(q);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let warning='',busy=false,draft='',pending=null,editing=null;
 let memorySource = 'campaign', memoryQuery = '';
+const campaignTabs = ['story','character','inventory','menu','memories','summaries'];
+const tabStorageKey = 'ogtTab';
 const storyPageSize = 40;
 let earlierStoryStart = null;
 
@@ -12,12 +14,24 @@ function storyStart() {
  return start;
 }
 function load(){try{const raw=localStorage.getItem('ogtState');return raw?JSON.parse(raw):null}catch{warning='Save could not be read. It has not been overwritten.';return null}}
+function loadTab(savedTab) {
+ try {
+  const tab = localStorage.getItem(tabStorageKey);
+  if (campaignTabs.includes(tab)) return tab;
+ } catch {}
+ return campaignTabs.includes(savedTab) ? savedTab : 'story';
+}
+function writeCampaign(campaign) {
+ localStorage.setItem('ogtState',JSON.stringify(campaign));
+ // The new snapshot already includes the current tab.
+ try { localStorage.removeItem(tabStorageKey); } catch {}
+}
 const saved=load();
 let s=saved&&typeof saved==='object'?{...structuredClone(blank),...saved,stats:{...blank.stats,...saved.stats,hp:saved.stats?.hp??saved.stats?.HP??36,maxHp:saved.stats?.maxHp??saved.stats?.maxHP??36},flags:{...saved.flags},messages:Array.isArray(saved.messages)?saved.messages:[],inventory:Array.isArray(saved.inventory)?saved.inventory:[]}:structuredClone(blank);
 if(s.flags.cellar&&!s.flags.scene&&!s.flags.rescued)s.flags.scene=2;
-if(!['story','character','inventory','menu','memories','summaries'].includes(s.tab))s.tab='story';
+s.tab = s.created ? loadTab(s.tab) : 'story';
 if(s.created){const migrated=!s.world;OGT.ensureProgress(s);if(migrated&&s.messages.length){s.messages.push({kind:'gm',text:OGT.intro(s),location:OGT.location(s),note:'Your earlier chronicle and character have been preserved.'});save()}}
-function save(){try{localStorage.setItem('ogtState',JSON.stringify(s));warning=''}catch{warning='Storage unavailable. Your adventure may not survive a reload.'}}
+function save(){try{writeCampaign(s);warning=''}catch{warning='Storage unavailable. Your adventure may not survive a reload.'}}
 function provider(){try{const value=localStorage.getItem('ogtProvider');return ['ollama','aipaca'].includes(value)?value:'mock'}catch{return 'mock'}}
 function autoRoll(){return s.autoRoll!==false}
 function sceneLocation(){return OGT.location(s)}
@@ -32,11 +46,18 @@ function prose(t){
 }
 function snapshot(){return {hp:s.stats.hp,level:s.stats.level,gold:s.gold||0,inventory:[...s.inventory],skills:structuredClone(s.skills||{}),relationships:structuredClone(s.relationships||{})}}
 function changes(before,after){const result=[];for(const [key,label] of [['hp','HP'],['gold','crowns'],['level','level']]){let d=after[key]-before[key];if(d)result.push((d>0?'+':'')+d+' '+label)}const counts=a=>a.reduce((m,v)=>(m.set(v,(m.get(v)||0)+1),m),new Map());const b=counts(before.inventory),a=counts(after.inventory);for(const item of new Set([...b.keys(),...a.keys()])){const d=(a.get(item)||0)-(b.get(item)||0);if(d)result.push((d>0?'+':'')+d+' '+item)}for(const [key,v] of Object.entries(after.skills)){const old=before.skills[key]||{rank:0,progress:0};if(v.rank>old.rank)result.push(key+' improved to +'+OGT.skillBonus(s,key));else if(v.progress>old.progress)result.push(key+' +'+(v.progress-old.progress)+' practice')}for(const [key,v] of Object.entries(after.relationships)){const old=before.relationships[key];if(!old||old.score!==v.score)result.push(OGT.contact(s,key).name+': '+OGT.disposition(v.score))}return result}
-function go(tab, roundIndex){if(!s.created)return;s.tab=tab;earlierStoryStart=roundIndex??null;save();render();if(tab==='story'){
- const target=roundIndex==null?$('#latest'):$('#chronicle-'+roundIndex);
- target?.scrollIntoView({block:roundIndex==null?'end':'start'});
- if(roundIndex!=null)target?.focus({preventScroll:true});
-}else window.scrollTo(0,0)}
+function go(tab, roundIndex){
+ if(!s.created)return;
+ s.tab=tab;
+ earlierStoryStart=roundIndex??null;
+ try { localStorage.setItem(tabStorageKey,tab); } catch {}
+ render();
+ if(tab==='story'){
+  const target=roundIndex==null?$('#latest'):$('#chronicle-'+roundIndex);
+  target?.scrollIntoView({block:roundIndex==null?'end':'start'});
+  if(roundIndex!=null)target?.focus({preventScroll:true});
+ }else window.scrollTo(0,0);
+}
 function focusStory(id){
  const target = $('#'+id);
  target?.focus({preventScroll:true});
@@ -400,7 +421,7 @@ async function restoreBackup(file) {
     status.textContent = 'This browser already has a save. Open the backup in an empty profile.';
     return;
    }
-   localStorage.setItem('ogtState', JSON.stringify(restored));
+   writeCampaign(restored);
   } catch {
    status.textContent = 'Could not save the backup. Check browser storage or try an empty profile.';
    return;
