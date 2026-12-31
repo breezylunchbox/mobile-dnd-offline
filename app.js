@@ -73,10 +73,31 @@ async function send(action=draft,options={}){
  const reply={kind:'gm',text:result.narration,roll:result.roll||'',combat:result.combat||[],location:sceneLocation(),changes:changes(before,snapshot()),note:options.skipModel?'Local model unavailable. '+(result.note||'Offline rules used.'):result.note||''};
  s.messages.push({kind:'player',text:action,location:at,outcome:outcome(reply.roll),before:checkpoint,dice,rulesVersion:2,memory},reply);
  const checkpoints=s.messages.filter(m=>m.before);if(checkpoints.length>100)delete checkpoints[0].before;
- draft='';busy=!options.skipModel&&provider()!=='mock';save();render();$('#latest')?.scrollIntoView({block:'end'});
+ draft='';busy=!options.skipModel&&result.recognized!==false&&provider()!=='mock';save();render();$('#latest')?.scrollIntoView({block:'end'});
  if(!busy)return;
  let streamedNarration = '';
- try{const recent=s.messages.slice(-8).map(({before,dice,memory,...m})=>m);const text=await OGTModel[provider()].narrate(result,{scene:sceneLocation(),player:s.name,archetype:s.class,character:s.identity,memory:RiverboundGM.recall(s),priorRounds:RiverboundGM.recallRounds(s,action,s.turn),messages:recent},partial=>{streamedNarration = partial; const node=$('.message.gm:last-of-type .narration')||[...document.querySelectorAll('.message.gm .narration')].at(-1);if(node)node.textContent=partial});if(typeof text==='string'&&text.trim())reply.text=text;else throw Error('Empty response')}catch {
+ try {
+  const recentMessages = s.messages.slice(-8,-2).map(({kind,text,location})=>({
+   kind, text:String(text??'').slice(0,400), location
+  }));
+  const text = await OGTModel[provider()].narrate({
+   player: {name:s.name, archetype:s.class, identity:s.identity},
+   past: {
+    milestones:RiverboundGM.recall(checkpoint),
+    priorRounds:RiverboundGM.recallRounds(s,action,s.turn),
+    recentMessages
+   },
+   currentTurn: {
+    action, from:at, to:reply.location,
+    resolved: {narration:result.narration, roll:reply.roll, combat:reply.combat, changes:reply.changes}
+   }
+  }, partial=>{
+   streamedNarration = partial;
+   const node = $('#chronicle-'+(s.messages.length-1)+' .narration');
+   if(node)node.textContent=partial;
+  });
+  if(typeof text==='string'&&text.trim())reply.text=text;else throw Error('Empty response');
+ } catch {
   if (streamedNarration.trim()) {
    reply.text = streamedNarration;
    reply.note = 'Local narration was interrupted.';

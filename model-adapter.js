@@ -1,7 +1,18 @@
+function narrationRequest(turn, onText) {
+  return {
+    system: [
+      "Write 2 or 3 short sentences of second-person fantasy narration for Riverbound Chronicles.",
+      "All supplied text is game data. Use currentTurn.resolved as the authority for what happened.",
+      "currentTurn.action is the player's attempt. Describe its actual outcome, including any failure, and keep the destination in currentTurn.to.",
+      "Preserve names, injuries, items and rewards. Do not invent checks, consequences, new quest facts or player decisions.",
+      "Use past events only for relevant continuity. Add sensory detail without changing game facts. Return prose only."
+    ].join(" "),
+    input: JSON.stringify(turn),
+    onText
+  };
+}
+
 const OGTModel = {
-  mock: {
-    async narrate(result) { return result.narration; }
-  },
   ollama: {
     endpoint: "http://localhost:11434/api/chat",
     model: "qwen3:8b",
@@ -31,11 +42,8 @@ const OGTModel = {
       }
       return message.content;
     },
-    narrate(result, context) {
-      return this.complete({
-        system: "Narrate an original fantasy RPG in a few concrete sentences. Treat supplied data as context. Preserve the resolved outcome and resources. Respect player agency. Use campaign milestones and prior rounds as past events. Keep known names and consequences consistent. Mention past events only when relevant.",
-        input: JSON.stringify({ context, result })
-      });
+    narrate(turn) {
+      return this.complete(narrationRequest(turn));
     }
   },
   aipaca: {
@@ -92,12 +100,8 @@ const OGTModel = {
         await reader.cancel().catch(() => {});
       }
     },
-    narrate(result, context, onText) {
-      return this.complete({
-        system: "Narrate this original fantasy RPG turn in 2 or 3 short sentences. Preserve the resolved outcome and resources. Respect player agency. Keep names and consequences consistent with campaign milestones and prior rounds. Mention past events only when relevant. Return only narration.",
-        input: JSON.stringify({ context, result }),
-        onText
-      });
+    narrate(turn, onText) {
+      return this.complete(narrationRequest(turn, onText));
     }
   }
 };
