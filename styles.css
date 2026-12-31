@@ -33,3 +33,52 @@
 .message.gm[tabindex] {
   scroll-margin-top: 5rem;
 }
+
+.jump-actions {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 10px;
+  color: var(--accent);
+  font-size: .875rem;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+#turn-actions {
+  scroll-margin-top: 5rem;
+
+.quest-log > .use {
+  margin-bottom: 1rem;
+}
+
+.quest-objective {
+  margin: 1rem 0 1.25rem;
+  padding: .875rem 1rem;
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.quest-objective p,
+.quest-log ul {
+  margin: 0;
+}
+
+.quest-log ul {
+  padding-inline-start: 1.25rem;
+}
+
+.quest-log li + li {
+  margin-top: .35rem;
+}
+
+.model-wait {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1rem;
+}
+
+.model-wait p {
+  margin: 0;
+}

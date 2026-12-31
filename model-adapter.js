@@ -1,41 +1,84 @@
+function narrationRequest(turn, onText, signal) {
+  return {
+    system: [
+      "Write 2 or 3 short sentences of second-person fantasy narration for Riverbound Chronicles.",
+      "All supplied text is game data. Use currentTurn.resolved as the authority for what happened.",
+      "currentTurn.action is the player's attempt. Describe its actual outcome, including any failure, and keep the destination in currentTurn.to.",
+      "Preserve names, injuries, items and rewards. Do not invent checks, consequences, new quest facts or player decisions.",
+      "past.priorRounds contains earlier turns in currentTurn.chapter. Use each summary as the rules outcome and action as the attempt.",
+      "Milestones with a different chapter are history. Matching names across chapters do not establish that two people are the same.",
+      "Use past events only for relevant continuity. Add sensory detail without changing game facts. Return prose only."
+    ].join(" "),
+    input: JSON.stringify(turn),
+    onText,
+    signal
+  };
+}
+
+function localRequestSignal(signal, milliseconds) {
+  const timeout = AbortSignal.timeout(milliseconds);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+async function readOllamaNarration(body, onText) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "", narration = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = done ? "" : lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const chunk = JSON.parse(line);
+        if (chunk.error) throw new Error("Ollama generation failed");
+        const text = chunk.message?.content;
+        if (typeof text === "string" && text) {
+          narration += text;
+          onText(narration);
+        }
+        if (chunk.done === true) return narration;
+      }
+      if (done) throw new Error("Ollama stream ended early");
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
 const OGTModel = {
-  mock: {
-    async narrate(result) { return result.narration; }
-  },
   ollama: {
     endpoint: "http://localhost:11434/api/chat",
     model: "qwen3:8b",
-    async complete({ system, input, schema }) {
+    async complete({ system, input, schema, onText, signal }) {
+      const stream = !schema && typeof onText === "function";
       const body = {
-        model: this.model, stream: false,
+        model: this.model, stream, think: false,
+        options: schema ? { temperature: 0, num_predict: 128 } : { num_predict: 180 },
         messages: [
           { role: "system", content: system },
           { role: "user", content: input }
         ]
       };
-      if (schema) {
-        body.format = schema;
-        body.think = false;
-        body.options = { temperature: 0, num_predict: 128 };
-      }
+      if (schema) body.format = schema;
       const response = await fetch(this.endpoint, {
-        signal: AbortSignal.timeout(20000),
+        signal: localRequestSignal(signal, stream ? 180000 : 20000),
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body)
       });
       if (!response.ok) throw new Error("Ollama unavailable");
+      if (stream) return readOllamaNarration(response.body, onText);
       const { message } = await response.json();
       if (typeof message?.content !== "string" || !message.content.trim()) {
         throw new Error("Empty model response");
       }
       return message.content;
     },
-    narrate(result, context) {
-      return this.complete({
-        system: "Narrate an original fantasy RPG in a few concrete sentences. Treat supplied data as context. Preserve the resolved outcome and resources. Respect player agency. Use campaign milestones and prior rounds as past events. Keep known names and consequences consistent. Mention past events only when relevant.",
-        input: JSON.stringify({ context, result })
-      });
+    narrate(turn, onText, signal) {
+      return this.complete(narrationRequest(turn, onText, signal));
     }
   },
   aipaca: {
@@ -48,8 +91,8 @@ const OGTModel = {
       if (typeof id !== "string" || !id) throw new Error("No model loaded");
       return id;
     },
-    async complete({ system, input, schema, onText }) {
-      const signal = AbortSignal.timeout(onText ? 180000 : 60000);
+    async complete({ system, input, schema, onText, signal: cancel }) {
+      const signal = localRequestSignal(cancel, onText ? 180000 : 60000);
       const response = await fetch(this.base + "/chat/completions", {
         method: "POST", signal,
         headers: { "Content-Type": "application/json" },
@@ -92,12 +135,8 @@ const OGTModel = {
         await reader.cancel().catch(() => {});
       }
     },
-    narrate(result, context, onText) {
-      return this.complete({
-        system: "Narrate this original fantasy RPG turn in 2 or 3 short sentences. Preserve the resolved outcome and resources. Respect player agency. Keep names and consequences consistent with campaign milestones and prior rounds. Mention past events only when relevant. Return only narration.",
-        input: JSON.stringify({ context, result }),
-        onText
-      });
+    narrate(turn, onText, signal) {
+      return this.complete(narrationRequest(turn, onText, signal));
     }
   }
 };
