@@ -33,3 +33,17 @@
 .message.gm[tabindex] {
   scroll-margin-top: 5rem;
 }
+
+.jump-actions {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 10px;
+  color: var(--accent);
+  font-size: .875rem;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+#turn-actions {
+  scroll-margin-top: 5rem;
+}
