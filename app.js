@@ -3,6 +3,14 @@ const $=q=>document.querySelector(q);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let warning='',busy=false,draft='',pending=null,editing=null;
 let memorySource = 'campaign', memoryQuery = '';
+const storyPageSize = 40;
+let earlierStoryStart = null;
+
+function storyStart() {
+ let start = Math.min(earlierStoryStart ?? s.messages.length, Math.max(0, s.messages.length - storyPageSize));
+ if (s.messages[start]?.kind === 'gm' && s.messages[start - 1]?.kind === 'player') start--;
+ return start;
+}
 function load(){try{const raw=localStorage.getItem('ogtState');return raw?JSON.parse(raw):null}catch{warning='Save could not be read. It has not been overwritten.';return null}}
 const saved=load();
 let s=saved&&typeof saved==='object'?{...structuredClone(blank),...saved,stats:{...blank.stats,...saved.stats,hp:saved.stats?.hp??saved.stats?.HP??36,maxHp:saved.stats?.maxHp??saved.stats?.maxHP??36},flags:{...saved.flags},messages:Array.isArray(saved.messages)?saved.messages:[],inventory:Array.isArray(saved.inventory)?saved.inventory:[]}:structuredClone(blank);
@@ -24,7 +32,7 @@ function prose(t){
 }
 function snapshot(){return {hp:s.stats.hp,level:s.stats.level,gold:s.gold||0,inventory:[...s.inventory],skills:structuredClone(s.skills||{}),relationships:structuredClone(s.relationships||{})}}
 function changes(before,after){const result=[];for(const [key,label] of [['hp','HP'],['gold','crowns'],['level','level']]){let d=after[key]-before[key];if(d)result.push((d>0?'+':'')+d+' '+label)}const counts=a=>a.reduce((m,v)=>(m.set(v,(m.get(v)||0)+1),m),new Map());const b=counts(before.inventory),a=counts(after.inventory);for(const item of new Set([...b.keys(),...a.keys()])){const d=(a.get(item)||0)-(b.get(item)||0);if(d)result.push((d>0?'+':'')+d+' '+item)}for(const [key,v] of Object.entries(after.skills)){const old=before.skills[key]||{rank:0,progress:0};if(v.rank>old.rank)result.push(key+' improved to +'+OGT.skillBonus(s,key));else if(v.progress>old.progress)result.push(key+' +'+(v.progress-old.progress)+' practice')}for(const [key,v] of Object.entries(after.relationships)){const old=before.relationships[key];if(!old||old.score!==v.score)result.push(OGT.contact(s,key).name+': '+OGT.disposition(v.score))}return result}
-function go(tab, roundIndex){if(!s.created)return;s.tab=tab;save();render();if(tab==='story'){
+function go(tab, roundIndex){if(!s.created)return;s.tab=tab;earlierStoryStart=roundIndex??null;save();render();if(tab==='story'){
  const target=roundIndex==null?$('#latest'):$('#chronicle-'+roundIndex);
  target?.scrollIntoView({block:roundIndex==null?'end':'start'});
  if(roundIndex!=null)target?.focus({preventScroll:true});
@@ -56,7 +64,7 @@ async function send(action=draft,options={}){
   const preview=OGT.preview(s,action);
   if(preview.request){pending={action,request:preview.request,dice:[]};draft='';render();$('#roll-panel')?.scrollIntoView({block:'center'});return}
  }
- pending=null;editing=null;
+ pending=null;editing=null;earlierStoryStart=null;
  const campaign=s,before=snapshot(),checkpoint=OGT.checkpoint(s),at=sceneLocation(),dice=[];
  const die=(sides=20)=>{const d=Math.max(1,Math.min(sides,options.dice?.[dice.length]??(1+Math.floor(Math.random()*sides))));dice.push(d);return d};
  const result=OGT.resolve(s,action,die);
@@ -146,7 +154,9 @@ function controls(){
 }
 function story(){
  if(!s.messages.length){s.messages=[{kind:'gm',text:OGT.intro(s),location:sceneLocation()}];save()}
- return `<div class="chapter"><span class="eyebrow">Riverbound chronicles</span><h1>Chapter ${s.world.chapter+1} · ${esc(s.world.sites.town.name)}</h1></div>${s.messages.map((m,i)=>m.kind==='player'?`<article class="message player"><div class="speaker"><span class="avatar">${esc(s.name.slice(0,1).toUpperCase())}</span><b>${esc(s.name)}</b><span class="status ${outcome(s.messages[i+1]?.roll).toLowerCase().replace(' ','-')}">${esc(m.outcome||outcome(s.messages[i+1]?.roll))}</span></div>${esc(m.text)}${editing?.index===i?editor():''}</article>`:`<article class="message gm" id="chronicle-${i}" tabindex="-1"><div class="scene"><div><span class="eyebrow">Chronicle</span><h2>${esc(m.location||'Earlier in the adventure')}</h2></div>${roundMenu(m,i)}</div><div class="narration">${prose(m.text)}</div>${editing?.index===i?editor():''}${combatLog(m)}${m.roll||m.changes?.length?`<div class="roll ${outcome(m.roll).toLowerCase()}">${m.roll?`<b>${esc(m.roll)}</b>`:''}${(m.changes||[]).map(x=>`<div>${esc(x)}</div>`).join('')}</div>`:''}${m.note?`<small>${esc(m.note)}</small>`:''}</article>`).join('')}${controls()}<div id="latest"></div>`;
+ const start = storyStart();
+ const earlier = start ? '<button type="button" id="earlier-story" class="menu-row">Show earlier rounds</button>' : '';
+ return `<div class="chapter"><span class="eyebrow">Riverbound chronicles</span><h1>Chapter ${s.world.chapter+1} · ${esc(s.world.sites.town.name)}</h1></div>${earlier}${s.messages.slice(start).map((m,offset)=>{const i=start+offset;return m.kind==='player'?`<article class="message player" id="story-entry-${i}" tabindex="-1"><div class="speaker"><span class="avatar">${esc(s.name.slice(0,1).toUpperCase())}</span><b>${esc(s.name)}</b><span class="status ${outcome(s.messages[i+1]?.roll).toLowerCase().replace(' ','-')}">${esc(m.outcome||outcome(s.messages[i+1]?.roll))}</span></div>${esc(m.text)}${editing?.index===i?editor():''}</article>`:`<article class="message gm" id="chronicle-${i}" tabindex="-1"><div class="scene"><div><span class="eyebrow">Chronicle</span><h2>${esc(m.location||'Earlier in the adventure')}</h2></div>${roundMenu(m,i)}</div><div class="narration">${prose(m.text)}</div>${editing?.index===i?editor():''}${combatLog(m)}${m.roll||m.changes?.length?`<div class="roll ${outcome(m.roll).toLowerCase()}">${m.roll?`<b>${esc(m.roll)}</b>`:''}${(m.changes||[]).map(x=>`<div>${esc(x)}</div>`).join('')}</div>`:''}${m.note?`<small>${esc(m.note)}</small>`:''}</article>`}).join('')}${controls()}<div id="latest"></div>`;
 }
 function character(){
  OGT.ensureProgress(s);
@@ -272,8 +282,17 @@ document.addEventListener('click',event=>{if(!event.target.closest('.round-menu'
  if(b.id==='cancel-edit'){editing=null;render();return}
  if(b.dataset.regen!==undefined){const i=Number(b.dataset.regen);rewind(i,s.messages[i]?.text,true);return}
  if(b.dataset.editAction!==undefined||b.dataset.editNarration!==undefined){editing={type:b.dataset.editAction!==undefined?'action':'narration',index:Number(b.dataset.editAction??b.dataset.editNarration)};render();$('#edit-text')?.focus();return}
+ if(b.id==='earlier-story'){
+  const start = storyStart();
+  earlierStoryStart = Math.max(0, start - storyPageSize);
+  render();
+  const anchor = $('#story-entry-'+start) || $('#chronicle-'+start);
+  anchor?.scrollIntoView({block:'start'});
+  anchor?.focus({preventScroll:true});
+  return;
+ }
  if(b.dataset.chronicle!==undefined){go('story',Number(b.dataset.chronicle));return}
- if(b.dataset.tab)go(b.dataset.tab);else if(b.id==='profile')go('character');else if(b.id==='menu')go('menu');else if(b.dataset.action)send(b.dataset.action);else if(b.dataset.use){s.tab='story';send(b.dataset.use)}else if(b.id==='mode'){try{localStorage.setItem('ogtProvider',({mock:'aipaca',aipaca:'ollama',ollama:'mock'})[provider()]);render()}catch{warning='Cannot save narrator setting';render()}}else if(b.id==='check-aipaca'){b.disabled=true;b.textContent='Connecting…';OGTModel.aipaca.check().then(id=>{b.textContent='Connected: '+id},()=>{b.textContent='Could not connect. Check AIPaca and browser local network permission.'}).finally(()=>{b.disabled=false})}else if(b.id==='reset'&&confirm('Reset campaign? This deletes your current adventure.')){s=structuredClone(blank);draft='';pending=null;editing=null;memorySource='campaign';memoryQuery='';save();render();window.scrollTo(0,0)}});
+ if(b.dataset.tab)go(b.dataset.tab);else if(b.id==='profile')go('character');else if(b.id==='menu')go('menu');else if(b.dataset.action)send(b.dataset.action);else if(b.dataset.use){s.tab='story';send(b.dataset.use)}else if(b.id==='mode'){try{localStorage.setItem('ogtProvider',({mock:'aipaca',aipaca:'ollama',ollama:'mock'})[provider()]);render()}catch{warning='Cannot save narrator setting';render()}}else if(b.id==='check-aipaca'){b.disabled=true;b.textContent='Connecting…';OGTModel.aipaca.check().then(id=>{b.textContent='Connected: '+id},()=>{b.textContent='Could not connect. Check AIPaca and browser local network permission.'}).finally(()=>{b.disabled=false})}else if(b.id==='reset'&&confirm('Reset campaign? This deletes your current adventure.')){s=structuredClone(blank);earlierStoryStart=null;draft='';pending=null;editing=null;memorySource='campaign';memoryQuery='';save();render();window.scrollTo(0,0)}});
 document.addEventListener('input', event => {
  if (event.target.id === 'action') draft = event.target.value;
  if (event.target.id === 'custom-class') $('#class-match').textContent = 'Suggested: '+matchClass(event.target.value);

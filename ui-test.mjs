@@ -153,3 +153,28 @@ assert.ok(run('RiverboundGM.recallRounds(s,"Continue").every(entry=>entry.round<
 run("go('summaries')");
 assert.doesNotMatch($('#view').innerHTML,/Round 5/);
 console.log('Round summaries, story links, bounded model history, and rewind passed.');
+
+run(`s={...OGT.createCampaign({name:'Tester',class:'Spellsword',seed:5}),
+ created:true,tab:'story',turn:100,messages:[{kind:'gm',text:'Opening scene'}]};
+ for(let round=1;round<=100;round++){
+  s.messages.push({kind:'player',text:'Action '+round},{kind:'gm',text:'Narration '+round});
+ }
+ save();render();`);
+const storedStory = local.get('ogtState');
+assert.equal(($('#view').innerHTML.match(/class="message /g) || []).length,40);
+assert.match($('#view').innerHTML,/id="story-entry-161"/);
+assert.match($('#view').innerHTML,/id="chronicle-200"/);
+assert.doesNotMatch($('#view').innerHTML,/id="chronicle-160"/);
+handlers.click({target:{closest:selector=>selector==='button'?{id:'earlier-story',dataset:{}}:null}});
+assert.match($('#view').innerHTML,/id="story-entry-121"/);
+assert.match($('#view').innerHTML,/id="chronicle-122"/);
+assert.equal(local.get('ogtState'),storedStory);
+run("go('summaries')");
+assert.match($('#view').innerHTML,/data-chronicle="2"/);
+run("go('story',2)");
+assert.match($('#view').innerHTML,/id="story-entry-1"/);
+assert.match($('#view').innerHTML,/id="chronicle-2"/);
+await run("send('Ask about the reward',{skipModel:true})");
+assert.equal(($('#view').innerHTML.match(/class="message /g) || []).length,40);
+assert.equal(JSON.parse(local.get('ogtState')).messages.length,203);
+console.log('Long story window, older rounds, journal links, saved history, and offline continuation passed.');
