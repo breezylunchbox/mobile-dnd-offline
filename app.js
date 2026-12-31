@@ -3,7 +3,7 @@ const $=q=>document.querySelector(q);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let warning='',busy=false,draft='',pending=null,editing=null;
 let memorySource = 'campaign', memoryQuery = '';
-const campaignTabs = ['story','character','inventory','menu','memories','summaries'];
+const campaignTabs = ['story','character','inventory','menu','memories','summaries','quest'];
 const tabStorageKey = 'ogtTab';
 const storyPageSize = 40;
 let earlierStoryStart = null;
@@ -276,6 +276,50 @@ function memoryEntries(state) {
  ]);
 }
 
+function questObjective(state) {
+ const {location, sites, npcs, quest} = state.world;
+ const {town, wild, ruin} = sites;
+ if (!state.stats.hp) return 'Recover from your wounds before continuing.';
+ if (quest.complete) return location === 'town'
+  ? 'Follow the road to the next settlement when you’re ready.'
+  : 'Make your way back to '+town.name+' to take the road to the next settlement.';
+ if (quest.recovered) {
+  if (location === 'ruin') return 'Retrace your steps through '+wild.name+' with '+quest.relic+'.';
+  if (location === 'wild') return 'Head back to '+town.name+' with '+quest.relic+'.';
+  return 'Give '+quest.relic+' to '+npcs.patron.name+' and collect your reward.';
+ }
+ if (location === 'town') {
+  if (!quest.known && !quest.foundClue && !quest.crossed) return 'Speak with '+npcs.patron.name+' about the missing relic.';
+  return 'Follow the road from '+town.name+' to '+wild.name+'.';
+ }
+ if (location === 'wild') {
+  if (!quest.crossed) return 'Find a way past '+wild.hazard+'. '+npcs.guide.name+' may know a route.';
+  return 'Continue to '+ruin.name+'.';
+ }
+ if (quest.cleared) return 'Collect '+quest.relic+' from the recess.';
+ return 'Find a way past the guard to reach '+quest.relic+'.';
+}
+
+function questLog() {
+ const {chapter, location, sites, quest} = s.world;
+ const completed = [
+  quest.known && 'Heard the patron’s request',
+  quest.foundClue && 'Discovered '+quest.clue,
+  quest.crossed && 'Opened the route through '+sites.wild.name,
+  quest.cleared && 'Got past the guard',
+  quest.recovered && 'Recovered '+quest.relic,
+  quest.complete && 'Returned the relic and collected the reward'
+ ].filter(Boolean);
+ return `<section class="card quest-log"><button type="button" class="use" data-tab="menu">Back to Campaign</button>
+  <h1>Quest Log</h1><p class="label">Chapter ${chapter+1} · ${esc(sites[location].name)}</p>
+  <section class="quest-objective" aria-labelledby="quest-objective-title">
+   <h2 id="quest-objective-title">Current objective</h2><p>${esc(questObjective(s))}</p>
+  </section>
+  <h2>Completed steps</h2>
+  ${completed.length ? `<ul>${completed.map(step=>'<li>'+esc(step)+'</li>').join('')}</ul>` : '<p class="label">No steps completed yet.</p>'}
+ </section>`;
+}
+
 function roundSummaries() {
  const rounds = completedRounds(s);
  return `<section class="card journal"><button type="button" data-tab="menu">Back to Campaign</button>
@@ -440,8 +484,8 @@ function backupRestore() {
  <input id="backup-file" type="file" accept=".json,application/json" hidden><p id="backup-status" role="status" class="label"></p></section>`;
 }
 
-function menu(){return `<section class="card"><h1>Campaign</h1><button type="button" data-tab="memories" class="menu-row">Memories <span>People and events</span></button><button type="button" data-tab="summaries" class="menu-row">Round Summaries <span>Actions and outcomes</span></button><p>Victories: ${s.flags.wins||0}</p><button type="button" data-auto="1" class="menu-row">Auto-roll skill checks <span>${autoRoll()?"On":"Off"}</span></button><button id="mode" class="menu-row" ${busy?'disabled':''}>Narrator <span>${({ollama:'Local Ollama',aipaca:'Local AIPaca',mock:'Offline rules'})[provider()]}</span></button><p class="label">Procedural offline rules generate a seeded world with persistent choices. They interpret common actions, but are not a language model. Local narrators require a running service.</p>${provider()==='aipaca'?'<button id="check-aipaca" class="menu-row">Test AIPaca connection</button>':''}<button type="button" id="download-backup" class="menu-row" ${busy||pending?'disabled':''}>Download campaign backup</button><button id="reset" class="menu-row" ${busy?'disabled':''}>Reset campaign</button></section>`}
-function render(){$('#view').innerHTML=(!s.created?backupRestore()+setup():({story,character,inventory,menu,memories,summaries:roundSummaries}[s.tab]||story)())+(warning?`<p role="alert">${esc(warning)}</p>`:'');document.querySelectorAll('.tabs button').forEach(b=>{b.classList.toggle('active',b.dataset.tab===(['memories','summaries'].includes(s.tab)?'menu':s.tab));b.disabled=!s.created});$('#jump-actions').hidden=!s.created||s.tab!=='story';$('#profile').disabled=!s.created;$('#menu').disabled=!s.created;}
+function menu(){return `<section class="card"><h1>Campaign</h1><button type="button" data-tab="quest" class="menu-row">Quest Log <span>Current objective</span></button><button type="button" data-tab="memories" class="menu-row">Memories <span>People and events</span></button><button type="button" data-tab="summaries" class="menu-row">Round Summaries <span>Actions and outcomes</span></button><p>Victories: ${s.flags.wins||0}</p><button type="button" data-auto="1" class="menu-row">Auto-roll skill checks <span>${autoRoll()?"On":"Off"}</span></button><button id="mode" class="menu-row" ${busy?'disabled':''}>Narrator <span>${({ollama:'Local Ollama',aipaca:'Local AIPaca',mock:'Offline rules'})[provider()]}</span></button><p class="label">Procedural offline rules generate a seeded world with persistent choices. They interpret common actions, but are not a language model. Local narrators require a running service.</p>${provider()==='aipaca'?'<button id="check-aipaca" class="menu-row">Test AIPaca connection</button>':''}<button type="button" id="download-backup" class="menu-row" ${busy||pending?'disabled':''}>Download campaign backup</button><button id="reset" class="menu-row" ${busy?'disabled':''}>Reset campaign</button></section>`}
+function render(){$('#view').innerHTML=(!s.created?backupRestore()+setup():({story,character,inventory,menu,memories,summaries:roundSummaries,quest:questLog}[s.tab]||story)())+(warning?`<p role="alert">${esc(warning)}</p>`:'');document.querySelectorAll('.tabs button').forEach(b=>{b.classList.toggle('active',b.dataset.tab===(['memories','summaries','quest'].includes(s.tab)?'menu':s.tab));b.disabled=!s.created});$('#jump-actions').hidden=!s.created||s.tab!=='story';$('#profile').disabled=!s.created;$('#menu').disabled=!s.created;}
 document.addEventListener('click',event=>{if(!event.target.closest('.round-menu'))document.querySelectorAll('.round-menu[open]').forEach(x=>x.open=false);
  const b=event.target.closest('button');if(!b||b.disabled)return;
  if(b.id==='download-backup'&&s.created&&!busy&&!pending){downloadBackup();return}
