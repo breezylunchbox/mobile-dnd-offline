@@ -1,4 +1,4 @@
-function narrationRequest(turn, onText) {
+function narrationRequest(turn, onText, signal) {
   return {
     system: [
       "Write 2 or 3 short sentences of second-person fantasy narration for Riverbound Chronicles.",
@@ -8,8 +8,14 @@ function narrationRequest(turn, onText) {
       "Use past events only for relevant continuity. Add sensory detail without changing game facts. Return prose only."
     ].join(" "),
     input: JSON.stringify(turn),
-    onText
+    onText,
+    signal
   };
+}
+
+function localRequestSignal(signal, milliseconds) {
+  const timeout = AbortSignal.timeout(milliseconds);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
 async function readOllamaNarration(body, onText) {
@@ -44,7 +50,7 @@ const OGTModel = {
   ollama: {
     endpoint: "http://localhost:11434/api/chat",
     model: "qwen3:8b",
-    async complete({ system, input, schema, onText }) {
+    async complete({ system, input, schema, onText, signal }) {
       const stream = !schema && typeof onText === "function";
       const body = {
         model: this.model, stream, think: false,
@@ -56,7 +62,7 @@ const OGTModel = {
       };
       if (schema) body.format = schema;
       const response = await fetch(this.endpoint, {
-        signal: AbortSignal.timeout(stream ? 180000 : 20000),
+        signal: localRequestSignal(signal, stream ? 180000 : 20000),
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body)
@@ -69,8 +75,8 @@ const OGTModel = {
       }
       return message.content;
     },
-    narrate(turn, onText) {
-      return this.complete(narrationRequest(turn, onText));
+    narrate(turn, onText, signal) {
+      return this.complete(narrationRequest(turn, onText, signal));
     }
   },
   aipaca: {
@@ -83,8 +89,8 @@ const OGTModel = {
       if (typeof id !== "string" || !id) throw new Error("No model loaded");
       return id;
     },
-    async complete({ system, input, schema, onText }) {
-      const signal = AbortSignal.timeout(onText ? 180000 : 60000);
+    async complete({ system, input, schema, onText, signal: cancel }) {
+      const signal = localRequestSignal(cancel, onText ? 180000 : 60000);
       const response = await fetch(this.base + "/chat/completions", {
         method: "POST", signal,
         headers: { "Content-Type": "application/json" },
@@ -127,8 +133,8 @@ const OGTModel = {
         await reader.cancel().catch(() => {});
       }
     },
-    narrate(turn, onText) {
-      return this.complete(narrationRequest(turn, onText));
+    narrate(turn, onText, signal) {
+      return this.complete(narrationRequest(turn, onText, signal));
     }
   }
 };

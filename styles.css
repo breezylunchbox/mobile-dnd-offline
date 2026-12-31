@@ -71,3 +71,14 @@
 .quest-log li + li {
   margin-top: .35rem;
 }
+
+.model-wait {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1rem;
+}
+
+.model-wait p {
+  margin: 0;
+}

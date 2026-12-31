@@ -105,6 +105,7 @@ await restore.evaluate(()=>{
  window.fetch=(url,options)=>{
   if(url!==OGTModel.ollama.endpoint)return originalFetch(url,options);
   window.ollamaRequest=JSON.parse(options.body);
+  window.ollamaSignal=options.signal;
   const encoder=new TextEncoder();
   return Promise.resolve(new Response(new ReadableStream({start(controller){
    const write=(content,done)=>controller.enqueue(encoder.encode(JSON.stringify({message:{content},done})+'\n'));
@@ -130,5 +131,24 @@ assert.equal(await restore.evaluate(()=>document.activeElement.id),'turn-actions
 assert.ok(await restore.evaluate(()=>scrollY)<=scrollBefore+2);
 assert.deepEqual(errors,[]);
 console.log('320 CSS px and Pixel 7: new response in view, one-tap Actions shortcut, visible Ollama text before completion, correct save, and stable focus and scroll passed.');
+
+await restore.setViewportSize({width:320,height:640});
+await restore.locator('.suggestion').first().tap();
+await restore.getByText('The narrator begins.',{exact:true}).waitFor();
+const rulesText=await restore.evaluate(()=>JSON.parse(window.ollamaRequest.messages[1].content).currentTurn.resolved.narration);
+await restore.getByRole('button',{name:'Continue with rules'}).tap();
+await restore.getByText('Continued with offline rules.',{exact:true}).waitFor();
+assert.equal(await restore.evaluate(()=>window.ollamaSignal.aborted),true);
+assert.equal(await restore.locator('.message.gm .narration').last().innerText(),rulesText);
+assert.equal(await restore.locator('.suggestion').first().isEnabled(),true);
+assert.equal(await restore.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+await restore.evaluate(()=>window.finishNarration());
+const saveAfterSkip=await restore.evaluate(()=>JSON.parse(localStorage.getItem('ogtState')).messages.at(-1));
+assert.equal(saveAfterSkip.text,rulesText);
+assert.equal(saveAfterSkip.note,'Continued with offline rules.');
+await restore.reload();
+assert.equal(await restore.locator('.message.gm .narration').last().innerText(),rulesText);
+assert.deepEqual(errors,[]);
+console.log('320 CSS px touch: skip active Ollama narration, abort fetch, restore rules text, and retain the resolved turn after offline reload passed.');
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

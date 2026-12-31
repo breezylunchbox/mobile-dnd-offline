@@ -1,7 +1,8 @@
 const blank={tab:'story',created:false,name:'',class:'',messages:[],turn:0,stats:{hp:36,maxHp:36,level:3},inventory:[],flags:{},gold:0};
 const $=q=>document.querySelector(q);
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let warning='',busy=false,draft='',pending=null,editing=null;
+let warning='',busy=null,draft='',pending=null,editing=null;
+const skippedModelNote = 'Continued with offline rules.';
 let memorySource = 'campaign', memoryQuery = '';
 const campaignTabs = ['story','character','inventory','menu','memories','summaries','quest'];
 const tabStorageKey = 'ogtTab';
@@ -63,6 +64,18 @@ function focusStory(id){
  target?.focus({preventScroll:true});
  target?.scrollIntoView({block:'start'});
 }
+async function awaitLocalModel(response, signal) {
+ let onAbort;
+ const cancelled = new Promise((_, reject) => {
+  onAbort = () => reject(signal.reason);
+  signal.addEventListener('abort',onAbort,{once:true});
+ });
+ try {
+  return await Promise.race([response,cancelled]);
+ } finally {
+  signal.removeEventListener('abort',onAbort);
+ }
+}
 async function interpretAndSend(playerText){
  const action=playerText.trim();
  if(!action||busy||pending||!s.created)return;
@@ -70,16 +83,25 @@ async function interpretAndSend(playerText){
  const offer=RiverboundGM.prepare(OGT,s,action);
  if(offer.request.candidates.some(candidate=>candidate.action===action))return send(action);
  const campaign=s;
- busy=true;
+ const controller = new AbortController();
+ const {signal} = controller;
+ busy = {stage:'planning',controller};
  render();
- const result=await RiverboundGM.plan(offer,RiverboundGM.jsonProvider(
-  request=>OGTModel[provider()].complete(request)
- ));
- busy=false;
+ let result;
+ try {
+  result = await awaitLocalModel(RiverboundGM.plan(offer,RiverboundGM.jsonProvider(
+   request=>OGTModel[provider()].complete({...request,signal})
+  )),signal);
+ } catch {
+  result = {status:'unavailable'};
+ } finally {
+  busy = null;
+ }
  if(s!==campaign)return;
  if(JSON.stringify(OGT.checkpoint(s))!==offer.stateToken){render();return}
+ if(signal.aborted)return send(action,{modelNote:skippedModelNote});
  const candidate=offer.request.candidates.find(choice=>choice.id===result.plan?.choiceId);
- if(!candidate)return send(action,{skipModel:result.status==='unavailable'});
+ if(!candidate)return send(action,{modelNote:result.status==='unavailable'?'Local model unavailable. Offline rules used.':''});
  if(!confirm('Resolve this action?\n\n'+candidate.action)){render();return}
  return send(candidate.action);
 }
@@ -88,7 +110,7 @@ async function send(action=draft,options={}){
  if(pending&&!options.confirmed)return;
  if(!autoRoll()&&!options.confirmed){
   const preview=OGT.preview(s,action);
-  if(preview.request){pending={action,request:preview.request,dice:[]};draft='';render();$('#roll-panel')?.scrollIntoView({block:'center'});return}
+  if(preview.request){pending={action,request:preview.request,dice:[],modelNote:options.modelNote};draft='';render();$('#roll-panel')?.scrollIntoView({block:'center'});return}
  }
  pending=null;editing=null;earlierStoryStart=null;
  const campaign=s,before=snapshot(),checkpoint=OGT.checkpoint(s),at=sceneLocation(),dice=[];
@@ -96,19 +118,23 @@ async function send(action=draft,options={}){
  const result=OGT.resolve(s,action,die);
  RiverboundGM.remember(checkpoint,s);
  const memory = recordRoundMemory(checkpoint, s, action, result.narration);
- const reply={kind:'gm',text:result.narration,roll:result.roll||'',combat:result.combat||[],location:sceneLocation(),changes:changes(before,snapshot()),note:options.skipModel?'Local model unavailable. '+(result.note||'Offline rules used.'):result.note||''};
+ const reply={kind:'gm',text:result.narration,roll:result.roll||'',combat:result.combat||[],location:sceneLocation(),changes:changes(before,snapshot()),note:[options.modelNote,result.note].filter(Boolean).join(' ')};
  s.messages.push({kind:'player',text:action,location:at,outcome:outcome(reply.roll),before:checkpoint,dice,rulesVersion:2,memory},reply);
  const checkpoints=s.messages.filter(m=>m.before);if(checkpoints.length>100)delete checkpoints[0].before;
  const replyId = 'chronicle-'+(s.messages.length-1);
- draft='';busy=!options.skipModel&&result.recognized!==false&&provider()!=='mock';save();render();
+ const controller = !options.modelNote && result.recognized!==false && provider()!=='mock' ? new AbortController() : null;
+ draft='';
+ busy = controller && {stage:'narration',controller};
+ save();render();
  focusStory(replyId);
- if(!busy)return;
+ if(!controller)return;
+ const {signal} = controller;
  let streamedNarration = '';
  try {
   const recentMessages = s.messages.slice(-8,-2).map(({kind,text,location})=>({
    kind, text:String(text??'').slice(0,400), location
   }));
-  const text = await OGTModel[provider()].narrate({
+  const text = await awaitLocalModel(OGTModel[provider()].narrate({
    player: {name:s.name, archetype:s.class, identity:s.identity},
    past: {
     milestones:RiverboundGM.recall(checkpoint),
@@ -120,13 +146,17 @@ async function send(action=draft,options={}){
     resolved: {narration:result.narration, roll:reply.roll, combat:reply.combat, changes:reply.changes}
    }
   }, partial=>{
+   if(signal.aborted)return;
    streamedNarration = partial;
    const node = $('#'+replyId+' .narration');
    if(node)node.textContent=partial;
-  });
+  }, signal),signal);
+  if(signal.aborted)throw signal.reason;
   if(typeof text==='string'&&text.trim())reply.text=text;else throw Error('Empty response');
  } catch {
-  if (streamedNarration.trim()) {
+  if (signal.aborted) {
+   reply.note = skippedModelNote;
+  } else if (streamedNarration.trim()) {
    reply.text = streamedNarration;
    reply.note = 'Local narration was interrupted.';
   } else {
@@ -134,12 +164,13 @@ async function send(action=draft,options={}){
   }
  }
  finally {
-  busy = false;
+  busy = null;
   if (s === campaign) {
    const focused = document.activeElement?.id;
    save();
    render();
-   if (focused === replyId || focused === 'turn-actions') $('#'+focused)?.focus({preventScroll:true});
+   const returnFocus = focused === 'continue-with-rules' ? 'turn-actions' : focused;
+   if (returnFocus === replyId || returnFocus === 'turn-actions') $('#'+returnFocus)?.focus({preventScroll:true});
   }
  }
 }
@@ -198,7 +229,7 @@ function rollPending(){
  const next=OGT.preview(base,p.action,dice);
  if(next.request){pending={...p,dice,request:next.request};render();$('#roll-panel')?.scrollIntoView({block:'center'});return}
  if(p.rewindIndex!==undefined)s=base;
- send(p.action,{confirmed:true,dice});
+ send(p.action,{confirmed:true,dice,modelNote:p.modelNote});
 }
 function controls(){
  const choices=OGT.choices(s).slice(0,3),disabled=busy||pending;
@@ -206,7 +237,7 @@ function controls(){
  return `<section id="turn-actions" class="composer" tabindex="-1" aria-labelledby="turn-actions-title"><div class="combat"><b>${s.stats.hp}/${s.stats.maxHp} HP</b> · ${s.gold||0} crowns <button type="button" class="auto-inline" data-auto="1">Auto-roll ${autoRoll()?'on':'off'}</button></div>
  ${s.enemy?`<div class="encounter"><div><b>${esc(s.enemy.name)}</b><small>${s.enemy.hp}/${s.enemy.max} HP · Defense ${s.enemy.ac}</small><progress aria-label="Enemy health" value="${s.enemy.hp}" max="${s.enemy.max}"></progress></div><div class="tactics"><button type="button" data-action="Guard" ${disabled?'disabled':''}>Guard</button><button type="button" data-action="Flee" ${disabled?'disabled':''}>Flee</button></div></div>`:''}
  <h2 id="turn-actions-title">What do you do?</h2>
- ${busy?'<p role="status">The narrator is writing…</p>':pending?rollPanel():choices.map(([skill,x])=>{const r=OGT.preview(s,x).request;return `<button type="button" class="suggestion ${skillClass(skill)}" data-action="${esc(x)}"><span class="skill-title">${esc(r?.skill||'No roll')}${r?` <small>${r.modifier>=0?'+':''}${r.modifier} · DC ${r.dc}</small>`:''}</span><span class="action-text">${esc(x)}</span><span class="choice-arrow" aria-hidden="true">›</span></button>`}).join('')}
+ ${busy?`<div class="model-wait"><p role="status">${busy.stage==='planning'?'Interpreting your action…':'The narrator is writing…'}</p><button type="button" class="use" id="continue-with-rules">Continue with rules</button></div>`:pending?rollPanel():choices.map(([skill,x])=>{const r=OGT.preview(s,x).request;return `<button type="button" class="suggestion ${skillClass(skill)}" data-action="${esc(x)}"><span class="skill-title">${esc(r?.skill||'No roll')}${r?` <small>${r.modifier>=0?'+':''}${r.modifier} · DC ${r.dc}</small>`:''}</span><span class="action-text">${esc(x)}</span><span class="choice-arrow" aria-hidden="true">›</span></button>`}).join('')}
  <form id="action-form" class="input-row"><textarea id="action" rows="2" maxlength="2000" aria-label="Custom action" placeholder="Describe what you do…" ${disabled?'disabled':''}>${esc(draft)}</textarea><button id="send" type="submit" ${disabled?'disabled':''}>Send</button></form></section>`;
 }
 function story(){
@@ -491,6 +522,7 @@ document.addEventListener('click',event=>{if(!event.target.closest('.round-menu'
  if(b.id==='download-backup'&&s.created&&!busy&&!pending){downloadBackup();return}
  if(b.id==='restore-backup'&&!s.created){$('#backup-file').click();return}
  if(b.id==='jump-actions'){focusStory('turn-actions');return}
+ if(b.id==='continue-with-rules'){busy?.controller.abort();return}
  if(b.dataset.auto){toggleAuto();return}
  if(b.id==='roll-now'&&pending){rollPending();return}
  if(b.id==='cancel-roll'){pending=null;render();return}
