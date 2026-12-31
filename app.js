@@ -288,15 +288,128 @@ function refreshMemoryResults() {
  $('#memory-results').innerHTML = memoryResults(memoryEntries(s), memorySource, memoryQuery);
 }
 document.addEventListener('change', event => {
+ if (event.target.id === 'backup-file') {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (file) restoreBackup(file);
+  return;
+ }
  if (event.target.id !== 'memory-source') return;
  memorySource = event.target.value;
  refreshMemoryResults();
 });
 
-function menu(){return `<section class="card"><h1>Campaign</h1><button type="button" data-tab="memories" class="menu-row">Memories <span>People and events</span></button><button type="button" data-tab="summaries" class="menu-row">Round Summaries <span>Actions and outcomes</span></button><p>Victories: ${s.flags.wins||0}</p><button type="button" data-auto="1" class="menu-row">Auto-roll skill checks <span>${autoRoll()?"On":"Off"}</span></button><button id="mode" class="menu-row" ${busy?'disabled':''}>Narrator <span>${({ollama:'Local Ollama',aipaca:'Local AIPaca',mock:'Offline rules'})[provider()]}</span></button><p class="label">Procedural offline rules generate a seeded world with persistent choices. They interpret common actions, but are not a language model. Local narrators require a running service.</p>${provider()==='aipaca'?'<button id="check-aipaca" class="menu-row">Test AIPaca connection</button>':''}<button id="reset" class="menu-row" ${busy?'disabled':''}>Reset campaign</button></section>`}
-function render(){$('#view').innerHTML=(!s.created?setup():({story,character,inventory,menu,memories,summaries:roundSummaries}[s.tab]||story)())+(warning?`<p role="alert">${esc(warning)}</p>`:'');document.querySelectorAll('.tabs button').forEach(b=>{b.classList.toggle('active',b.dataset.tab===(['memories','summaries'].includes(s.tab)?'menu':s.tab));b.disabled=!s.created});$('#profile').disabled=!s.created;$('#menu').disabled=!s.created;}
+const backupFormat = 'riverbound-chronicles';
+const backupVersion = 1;
+
+function downloadBackup() {
+ const backup = JSON.stringify({format:backupFormat, version:backupVersion, campaign:s});
+ const url = URL.createObjectURL(new Blob([backup], {type:'application/json'}));
+ const link = document.createElement('a');
+ link.href = url;
+ link.download = 'riverbound-campaign-'+new Date().toISOString().slice(0,10)+'.json';
+ link.click();
+ setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+function readBackup(text) {
+ const backup = JSON.parse(text.replace(/^\uFEFF/, ''));
+ if (backup?.format !== backupFormat) throw Error('Choose a Riverbound campaign backup.');
+ if (backup.version !== backupVersion) throw Error('This backup version is unsupported.');
+ const campaign = backup.campaign;
+ const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+ const optional = (value, check) => value == null || check(value);
+ const string = value => typeof value === 'string';
+ const strings = value => Array.isArray(value) && value.every(string);
+ const integer = value => Number.isSafeInteger(value);
+ const whole = value => integer(value) && value >= 0;
+ const world = w => record(w) && w.version === 1 && whole(w.seed) && whole(w.chapter) &&
+  ['town','wild','ruin'].includes(w.location) &&
+  ['town','wild','ruin'].every(id => record(w.sites?.[id]) &&
+   string(w.sites[id].name) && string(w.sites[id].detail) && strings(w.sites[id].neighbors)) &&
+  string(w.sites.wild.hazard) && record(w.npcs) &&
+  ['patron','guide'].every(id => record(w.npcs[id])) &&
+  Object.values(w.npcs).every(npc => record(npc) && string(npc.name)) &&
+  record(w.quest) && ['relic','clue','enemy'].every(key => string(w.quest[key])) &&
+  Array.isArray(w.history) && record(w.visits) && record(w.topics);
+ const game = state => record(state) && string(state.name) && string(state.class) &&
+  whole(state.turn) && record(state.stats) && whole(state.stats.hp) &&
+  whole(state.stats.maxHp) && state.stats.maxHp > 0 && state.stats.hp <= state.stats.maxHp &&
+  whole(state.stats.level) && state.stats.level > 0 &&
+  optional(state.stats.xp, xp => whole(xp) && xp < state.stats.level * 15) &&
+  strings(state.inventory) && record(state.flags) && optional(state.flags.wins, whole) &&
+  optional(state.gold, whole) && optional(state.world, world) &&
+  optional(state.skills, record) &&
+  optional(state.relationships, ranks => record(ranks) &&
+   Object.values(ranks).every(rank => record(rank) && integer(rank.score))) &&
+  optional(state.campaignMemory, entries => Array.isArray(entries) &&
+   entries.every(entry => record(entry) && optional(entry.facts, strings))) &&
+  optional(state.enemy, enemy => record(enemy) && string(enemy.name) &&
+   [enemy.hp,enemy.max,enemy.ac].every(whole));
+ const combat = events => Array.isArray(events) && events.every(event =>
+  record(event) && string(event.method) &&
+  ['roll','total','threshold','damage','damageRoll','damageSides','damageModifier']
+   .every(key => optional(event[key], integer)));
+ const memory = item => record(item) && whole(item.round) && whole(item.chapter) &&
+  string(item.summary) && Array.isArray(item.contacts) && item.contacts.every(contact =>
+   record(contact) && string(contact.source) && string(contact.name) && optional(contact.note, string));
+ const message = entry => record(entry) && ['player','gm'].includes(entry.kind) && string(entry.text) &&
+  optional(entry.before, game) && optional(entry.combat, combat) &&
+  optional(entry.changes, strings) && optional(entry.memory, memory) &&
+  optional(entry.dice, rolls => Array.isArray(rolls) && rolls.every(whole)) &&
+  optional(entry.roll, string);
+ if (!game(campaign) || campaign.created !== true || !campaign.world ||
+     !Array.isArray(campaign.messages) || !campaign.messages.every(message)) {
+  throw Error('The backup is missing valid campaign data.');
+ }
+ return {...campaign, tab:'story'};
+}
+
+async function restoreBackup(file) {
+ const initialState = s;
+ const button = $('#restore-backup'), status = $('#backup-status');
+ button.disabled = true;
+ status.textContent = 'Reading backup…';
+ try {
+  let restored;
+  try {
+   if (file.size > 16 * 1024 * 1024) throw Error('The backup file is too large.');
+   restored = readBackup(await file.text());
+  } catch (error) {
+   status.textContent = error instanceof SyntaxError ? 'The backup is not readable JSON.' : error.message;
+   return;
+  }
+  try {
+   const stored = localStorage.getItem('ogtState');
+   if (s !== initialState || s.created || (stored !== null && JSON.parse(stored)?.created !== false)) {
+    status.textContent = 'This browser already has a save. Open the backup in an empty profile.';
+    return;
+   }
+   localStorage.setItem('ogtState', JSON.stringify(restored));
+  } catch {
+   status.textContent = 'Could not save the backup. Check browser storage or try an empty profile.';
+   return;
+  }
+  s = restored;
+  warning = '';
+  render();
+  window.scrollTo(0,0);
+ } finally {
+  button.disabled = false;
+ }
+}
+
+function backupRestore() {
+ return `<section class="card"><button type="button" id="restore-backup" class="menu-row" aria-describedby="backup-status">Restore campaign backup</button>
+ <input id="backup-file" type="file" accept=".json,application/json" hidden><p id="backup-status" role="status" class="label"></p></section>`;
+}
+
+function menu(){return `<section class="card"><h1>Campaign</h1><button type="button" data-tab="memories" class="menu-row">Memories <span>People and events</span></button><button type="button" data-tab="summaries" class="menu-row">Round Summaries <span>Actions and outcomes</span></button><p>Victories: ${s.flags.wins||0}</p><button type="button" data-auto="1" class="menu-row">Auto-roll skill checks <span>${autoRoll()?"On":"Off"}</span></button><button id="mode" class="menu-row" ${busy?'disabled':''}>Narrator <span>${({ollama:'Local Ollama',aipaca:'Local AIPaca',mock:'Offline rules'})[provider()]}</span></button><p class="label">Procedural offline rules generate a seeded world with persistent choices. They interpret common actions, but are not a language model. Local narrators require a running service.</p>${provider()==='aipaca'?'<button id="check-aipaca" class="menu-row">Test AIPaca connection</button>':''}<button type="button" id="download-backup" class="menu-row" ${busy||pending?'disabled':''}>Download campaign backup</button><button id="reset" class="menu-row" ${busy?'disabled':''}>Reset campaign</button></section>`}
+function render(){$('#view').innerHTML=(!s.created?backupRestore()+setup():({story,character,inventory,menu,memories,summaries:roundSummaries}[s.tab]||story)())+(warning?`<p role="alert">${esc(warning)}</p>`:'');document.querySelectorAll('.tabs button').forEach(b=>{b.classList.toggle('active',b.dataset.tab===(['memories','summaries'].includes(s.tab)?'menu':s.tab));b.disabled=!s.created});$('#profile').disabled=!s.created;$('#menu').disabled=!s.created;}
 document.addEventListener('click',event=>{if(!event.target.closest('.round-menu'))document.querySelectorAll('.round-menu[open]').forEach(x=>x.open=false);
  const b=event.target.closest('button');if(!b||b.disabled)return;
+ if(b.id==='download-backup'&&s.created&&!busy&&!pending){downloadBackup();return}
+ if(b.id==='restore-backup'&&!s.created){$('#backup-file').click();return}
  if(b.dataset.auto){toggleAuto();return}
  if(b.id==='roll-now'&&pending){rollPending();return}
  if(b.id==='cancel-roll'){pending=null;render();return}

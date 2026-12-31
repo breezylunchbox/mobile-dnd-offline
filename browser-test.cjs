@@ -1,5 +1,6 @@
 const {chromium,devices}=require('playwright');
 const assert=require('node:assert/strict');
+const {readFile}=require('node:fs/promises');
 (async()=>{const browser=await chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),headless:true,args:['--no-sandbox']});
 try{
 const ctx=await browser.newContext({...devices['Pixel 7'],serviceWorkers:'allow'});const page=await ctx.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -20,5 +21,43 @@ assert.equal(await page.locator('.message.player').count(),2);
 await page.locator('.suggestion').last().tap();assert.equal(await page.locator('.message.player').count(),3);
 assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
 assert.deepEqual(errors,[]);console.log('Pixel 7 emulation: touch, custom action, character navigation, no horizontal overflow, offline reload and offline action passed.');
+
+await page.locator('.tabs [data-tab=menu]').tap();
+const [download]=await Promise.all([
+ page.waitForEvent('download'),
+ page.getByRole('button',{name:'Download campaign backup'}).tap()
+]);
+assert.match(download.suggestedFilename(),/^riverbound-campaign-\d{4}-\d{2}-\d{2}\.json$/);
+const buffer=await readFile(await download.path());
+const backup=JSON.parse(buffer);
+assert.deepEqual(backup.campaign,await page.evaluate(()=>JSON.parse(localStorage.getItem('ogtState'))));
+assert.equal(await page.locator('#restore-backup').count(),0);
+
+const fresh=await browser.newContext({...devices['Pixel 7'],serviceWorkers:'allow'});
+const restore=await fresh.newPage();
+restore.on('pageerror',e=>errors.push(e.message));
+await restore.goto('http://127.0.0.1:8765/');
+await restore.evaluate(()=>navigator.serviceWorker.ready);
+await restore.reload();
+await restore.waitForFunction(()=>!!navigator.serviceWorker.controller);
+await fresh.setOffline(true);
+await restore.reload();
+assert.equal(await restore.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+await restore.locator('#backup-file').setInputFiles({name:'broken.json',mimeType:'application/json',buffer:Buffer.from('{')});
+await restore.getByRole('status').filter({hasText:'not readable JSON'}).waitFor();
+assert.equal(await restore.evaluate(()=>localStorage.getItem('ogtState')),null);
+const [chooser]=await Promise.all([
+ restore.waitForEvent('filechooser'),
+ restore.getByRole('button',{name:'Restore campaign backup'}).tap()
+]);
+await chooser.setFiles({name:download.suggestedFilename(),mimeType:'application/json',buffer});
+await restore.locator('.message.player').first().waitFor();
+assert.deepEqual(await restore.evaluate(()=>JSON.parse(localStorage.getItem('ogtState'))),{...backup.campaign,tab:'story'});
+await restore.reload();
+assert.equal(await restore.locator('.message.player').count(),3);
+await restore.locator('.suggestion').first().tap();
+assert.equal(await restore.locator('.message.player').count(),4);
+assert.deepEqual(errors,[]);
+console.log('Pixel 7 emulation: offline download, invalid file rejection, touch file chooser, restore, reload and continued play passed.');
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})
