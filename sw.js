@@ -1,4 +1,4 @@
-const version='ogt-offline-v21';
+const version='ogt-offline-v22';
 const files=['./','index.html','styles.css','engine.js','gm-core.js','model-adapter.js','app.js','manifest.json'];
 self.addEventListener('install',event=>event.waitUntil((async()=>{const cache=await caches.open(version);await cache.addAll(files.map(path=>new Request(path,{cache:'reload'})));await self.skipWaiting()})()));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{await Promise.all((await caches.keys()).filter(k=>k.startsWith('ogt-offline-')&&k!==version).map(k=>caches.delete(k)));await self.clients.claim()})()));

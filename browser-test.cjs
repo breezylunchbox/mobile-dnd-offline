@@ -5,13 +5,29 @@ const {readFile}=require('node:fs/promises');
 try{
 const ctx=await browser.newContext({...devices['Pixel 7'],serviceWorkers:'allow'});const page=await ctx.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
 await page.goto('http://127.0.0.1:8765/');
+const jump=page.getByRole('button',{name:'Jump to next action'});
+assert.equal(await jump.isVisible(),false);
 await page.locator('#name').fill('Test Traveler');await page.locator('button[type=submit]').tap();
+await page.setViewportSize({width:320,height:640});
+assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+await jump.tap();
+assert.equal(await page.evaluate(()=>document.activeElement.id),'turn-actions');
 await page.locator('.suggestion').first().tap();
 assert.equal(await page.locator('.message.player').count(),1);
+const responsePosition=await page.evaluate(()=>{
+ const reply=document.querySelector('.message.gm:last-of-type');
+ return {focused:document.activeElement===reply,top:reply.getBoundingClientRect().top,header:document.querySelector('header').getBoundingClientRect().bottom};
+});
+assert.equal(responsePosition.focused,true);
+assert.ok(responsePosition.top>=responsePosition.header && responsePosition.top<120);
+await jump.tap();
+assert.equal(await page.evaluate(()=>document.activeElement.id),'turn-actions');
+await page.setViewportSize(devices['Pixel 7'].viewport);
 await page.locator('textarea').fill('Ask about the reward');await page.locator('#send').tap();
 assert.equal(await page.locator('.message.player').count(),2);
 assert.match(await page.locator('.message.gm').last().innerText(),/Twelve crowns/);
 await page.locator('.tabs [data-tab=character]').tap();
+assert.equal(await jump.isVisible(),false);
 assert.match(await page.locator('.character-summary').innerText(),/XP/);
 await page.locator('.tabs [data-tab=story]').tap();
 await page.evaluate(()=>navigator.serviceWorker.ready);
@@ -19,6 +35,7 @@ await page.reload();await page.waitForFunction(()=>!!navigator.serviceWorker.con
 await ctx.setOffline(true);await page.reload();
 assert.equal(await page.locator('.message.player').count(),2);
 await page.locator('.suggestion').last().tap();assert.equal(await page.locator('.message.player').count(),3);
+assert.equal(await page.evaluate(()=>document.activeElement.matches('.message.gm:last-of-type')),true);
 assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
 assert.deepEqual(errors,[]);console.log('Pixel 7 emulation: touch, custom action, character navigation, no horizontal overflow, offline reload and offline action passed.');
 
@@ -59,5 +76,23 @@ await restore.locator('.suggestion').first().tap();
 assert.equal(await restore.locator('.message.player').count(),4);
 assert.deepEqual(errors,[]);
 console.log('Pixel 7 emulation: offline download, invalid file rejection, touch file chooser, restore, reload and continued play passed.');
+
+await restore.evaluate(()=>{
+ localStorage.setItem('ogtProvider','ollama');
+ OGTModel.ollama.narrate=(_turn,onText)=>new Promise(resolve=>{
+  onText('The narrator begins.');
+  window.finishNarration=()=>resolve('The narrator finishes.');
+ });
+});
+await restore.locator('.suggestion').first().tap();
+await restore.getByRole('status').filter({hasText:'The narrator is writing'}).waitFor();
+await restore.getByRole('button',{name:'Jump to next action'}).tap();
+const scrollBefore=await restore.evaluate(()=>scrollY);
+await restore.evaluate(()=>window.finishNarration());
+await restore.getByText('The narrator finishes.',{exact:true}).waitFor();
+assert.equal(await restore.evaluate(()=>document.activeElement.id),'turn-actions');
+assert.ok(await restore.evaluate(()=>scrollY)<=scrollBefore+2);
+assert.deepEqual(errors,[]);
+console.log('320 CSS px and Pixel 7: new response in view, one-tap Actions shortcut, and stable focus and scroll during narration completion passed.');
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})
