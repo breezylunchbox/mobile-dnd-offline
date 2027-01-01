@@ -552,7 +552,35 @@ function backupRestore() {
 }
 
 function menu(){return `<section class="card"><h1>Campaign</h1><button type="button" data-tab="quest" class="menu-row">Quest Log <span>Current objective</span></button><button type="button" data-tab="memories" class="menu-row">Memories <span>People and events</span></button><button type="button" data-tab="summaries" class="menu-row">Round Summaries <span>Actions and outcomes</span></button><p>Victories: ${s.flags.wins||0}</p><button type="button" data-auto="1" class="menu-row">Auto-roll skill checks <span>${autoRoll()?"On":"Off"}</span></button><button id="mode" class="menu-row" ${busy?'disabled':''}>Narrator <span>${({ollama:'Local Ollama',aipaca:'Local AIPaca',mock:'Offline rules'})[provider()]}</span></button><p class="label">Procedural offline rules generate a seeded world with persistent choices. They interpret common actions, but are not a language model. Local narrators require a running service.</p>${provider()==='aipaca'?'<button id="check-aipaca" class="menu-row">Test AIPaca connection</button>':''}<button type="button" id="download-backup" class="menu-row" ${busy||pending?'disabled':''}>Download campaign backup</button><button id="reset" class="menu-row" ${busy?'disabled':''}>Reset campaign</button></section>`}
-function render(){$('#view').innerHTML=(!s.created?backupRestore()+setup():({story,character,inventory,menu,memories,summaries:roundSummaries,quest:questLog}[s.tab]||story)())+(warning?`<p role="alert">${esc(warning)}</p>`:'');document.querySelectorAll('.tabs button').forEach(b=>{b.classList.toggle('active',b.dataset.tab===(['memories','summaries','quest'].includes(s.tab)?'menu':s.tab));b.disabled=!s.created});$('#jump-actions').hidden=!s.created||s.tab!=='story';$('#profile').disabled=!s.created;$('#menu').disabled=!s.created;}
+let renderedView, renderedReply, renderedActions, renderedRoll;
+function render(){
+ const view = $('#view');
+ const screen = s.created ? s.tab : 'setup';
+ const onStory = screen === 'story';
+ const reply = onStory ? s.messages.at(-1) : null;
+ const actions = onStory ? (busy?.stage || (pending ? 'roll' : 'choices')) : null;
+ view.className = [
+  screen !== renderedView && 'enter-screen',
+  reply && renderedView === 'story' && reply !== renderedReply && 'enter-reply',
+  actions === 'choices' && (renderedActions !== actions || reply !== renderedReply) && 'enter-actions',
+  actions === 'roll' && (renderedActions !== actions || pending !== renderedRoll) && 'enter-roll',
+  busy && actions !== renderedActions && 'enter-wait'
+ ].filter(Boolean).join(' ');
+ renderedView = screen;
+ renderedActions = actions;
+ renderedRoll = pending;
+ view.innerHTML = (!s.created ? backupRestore()+setup() : ({story,character,inventory,menu,memories,summaries:roundSummaries,quest:questLog}[s.tab]||story)()) +
+  (warning ? `<p role="alert">${esc(warning)}</p>` : '');
+ renderedReply = onStory ? s.messages.at(-1) : null;
+ const activeTab = ['memories','summaries','quest'].includes(s.tab) ? 'menu' : s.tab;
+ document.querySelectorAll('.tabs button').forEach(button=>{
+  button.classList.toggle('active',button.dataset.tab===activeTab);
+  button.disabled=!s.created;
+ });
+ $('#jump-actions').hidden=!onStory;
+ $('#profile').disabled=!s.created;
+ $('#menu').disabled=!s.created;
+}
 document.addEventListener('click',event=>{if(!event.target.closest('.round-menu'))document.querySelectorAll('.round-menu[open]').forEach(x=>x.open=false);
  const b=event.target.closest('button');if(!b||b.disabled)return;
  if(b.id==='download-backup'&&s.created&&!busy&&!pending){downloadBackup();return}

@@ -46,6 +46,7 @@
 
 #turn-actions {
   scroll-margin-top: 5rem;
+}
 
 .quest-log > .use {
   margin-bottom: 1rem;
@@ -81,4 +82,45 @@
 
 .model-wait p {
   margin: 0;
+}
+
+/* Short, one-shot cues for new content and immediate touch feedback. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes riverbound-enter {
+    from { opacity: .58; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes riverbound-fade {
+    from { opacity: .58; }
+    to { opacity: 1; }
+  }
+  @keyframes riverbound-die {
+    from { transform: rotate(-9deg) scale(.92); }
+    to { transform: rotate(0) scale(1); }
+  }
+  #view.enter-screen > .card,
+  #view.enter-screen > .chapter,
+  #view.enter-reply > .gm:last-of-type .narration,
+  #view.enter-wait .model-wait {
+    animation: riverbound-enter 150ms ease-out backwards;
+  }
+  #view.enter-actions .suggestion {
+    animation: riverbound-enter 125ms ease-out backwards;
+  }
+  #view.enter-actions .suggestion:nth-of-type(2) { animation-delay: 18ms; }
+  #view.enter-actions .suggestion:nth-of-type(3) { animation-delay: 36ms; }
+  #view.enter-roll .roll-panel,
+  #view.enter-reply > .gm:last-of-type .roll {
+    animation: riverbound-fade 135ms ease-out backwards;
+  }
+  #view.enter-roll .die-art {
+    animation: riverbound-die 165ms ease-out backwards;
+  }
+  .suggestion, .menu-row, .tabs button, .dice-face-button .die-art {
+    transition: transform 90ms ease-out;
+  }
+  .suggestion:active, .menu-row:enabled:active, .tabs button:enabled:active,
+  .dice-face-button:active .die-art {
+    transform: scale(.985);
+  }
 }
